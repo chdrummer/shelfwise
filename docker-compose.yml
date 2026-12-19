@@ -1,7 +1,7 @@
 services:
   shelfwise:
     build: .
-    # image: ghcr.io/YOUR_GITHUB_USER/shelfwise:latest
+    # image: ghcr.io/chdrummer/shelfwise:latest
     container_name: shelfwise
     ports:
       - "8765:8765"

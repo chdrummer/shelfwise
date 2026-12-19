@@ -29,7 +29,7 @@ You can combine several sources in one collection (they're merged), then narrow 
 Until it's in Community Applications:
 
 1. Put this repo on GitHub. The included GitHub Action builds `ghcr.io/<you>/shelfwise` for amd64 and arm64 on every push to `main`.
-2. In `unraid/shelfwise.xml`, replace `YOUR_GITHUB_USER` with your GitHub username.
+2. In `unraid/shelfwise.xml`, replace `chdrummer` with your GitHub username.
 3. On the Unraid server, copy the template to `/boot/config/plugins/dockerMan/templates-user/my-shelfwise.xml`.
 4. **Docker → Add Container → Template → Shelfwise → Apply.**
 5. Open the Web UI (port 8765) and click **Sign in with Plex**.
@@ -41,7 +41,7 @@ To submit it to Community Applications later, follow the CA template repository 
 ```yaml
 services:
   shelfwise:
-    image: ghcr.io/YOUR_GITHUB_USER/shelfwise:latest
+    image: ghcr.io/chdrummer/shelfwise:latest
     container_name: shelfwise
     ports:
       - "8765:8765"
