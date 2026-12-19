@@ -1,0 +1,484 @@
+"""Shelfwise web app: API + static UI."""
+from __future__ import annotations
+
+import base64
+from contextlib import asynccontextmanager
+import logging
+import secrets
+import threading
+from pathlib import Path
+from typing import Optional
+
+from apscheduler.schedulers.background import BackgroundScheduler
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from . import config, db, kometa_import, plex_auth, rules, starter_packs
+from .backend import Backend
+from .demo_backend import DemoBackend
+from .media import FILTER_KEYS, SORTS
+from .sources.external import TMDB_LISTS, TRAKT_CHARTS
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("shelfwise")
+
+STATIC = Path(__file__).parent / "static"
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    startup()
+    yield
+    shutdown()
+
+
+app = FastAPI(title=config.APP_NAME, version=config.VERSION, docs_url="/api/docs", redoc_url=None,
+              lifespan=lifespan)
+
+# ---------------------------------------------------------------------------
+# Backend management
+# ---------------------------------------------------------------------------
+_backend: Optional[Backend] = None
+_backend_lock = threading.Lock()
+_backend_error: Optional[str] = None
+
+
+def _connect_from_settings() -> Optional[Backend]:
+    global _backend_error
+    conn = db.get_setting("connection")
+    if not conn:
+        if config.DEMO:
+            return DemoBackend()
+        return None
+    if conn.get("mode") == "demo":
+        return DemoBackend()
+    from .plex_backend import PlexBackend
+    try:
+        b = PlexBackend(conn["url"], conn["token"])
+        _backend_error = None
+        return b
+    except Exception as e:
+        _backend_error = f"Couldn't reach Plex at {conn.get('url')}: {e.__class__.__name__}"
+        log.warning(_backend_error)
+        return None
+
+
+def backend(required: bool = True) -> Optional[Backend]:
+    global _backend
+    with _backend_lock:
+        if _backend is None:
+            _backend = _connect_from_settings()
+        if _backend is None and required:
+            raise HTTPException(409, _backend_error or "Not connected to Plex yet.")
+        return _backend
+
+
+def set_backend(b: Optional[Backend]):
+    global _backend
+    with _backend_lock:
+        _backend = b
+
+
+# ---------------------------------------------------------------------------
+# Optional password
+# ---------------------------------------------------------------------------
+@app.middleware("http")
+async def basic_auth(request: Request, call_next):
+    if config.AUTH_PASSWORD and request.url.path != "/healthz":
+        header = request.headers.get("authorization", "")
+        ok = False
+        if header.lower().startswith("basic "):
+            try:
+                _, _, pw = base64.b64decode(header[6:]).decode().partition(":")
+                ok = secrets.compare_digest(pw, config.AUTH_PASSWORD)
+            except Exception:
+                ok = False
+        if not ok:
+            return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Shelfwise"'})
+    return await call_next(request)
+
+
+@app.exception_handler(rules.RuleError)
+async def rule_error(_, exc: rules.RuleError):
+    return JSONResponse({"detail": str(exc)}, status_code=400)
+
+
+# ---------------------------------------------------------------------------
+# Status & setup
+# ---------------------------------------------------------------------------
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
+
+
+@app.get("/api/status")
+def status():
+    b = backend(required=False)
+    conn = db.get_setting("connection") or {}
+    name = None
+    if b is not None:
+        try:
+            name = b.server_name()
+        except Exception as e:
+            name = None
+            log.warning("Server name failed: %s", e)
+    return {
+        "version": config.VERSION,
+        "connected": b is not None,
+        "demo": bool(b and b.demo),
+        "server_name": name,
+        "server_url": conn.get("url"),
+        "error": _backend_error if b is None and conn else None,
+        "has_tmdb": bool(db.get_setting("tmdb_key")),
+        "has_trakt": bool(db.get_setting("trakt_client_id")),
+        "collections": len(db.list_collections()),
+    }
+
+
+@app.get("/api/meta")
+def meta():
+    return {
+        "sorts": SORTS,
+        "schedules": {"daily": "Every day", "6h": "Every 6 hours", "weekly": "Every week",
+                      "manual": "Only when I click Build"},
+        "tmdb_lists": {k: v[0] for k, v in TMDB_LISTS.items()} | {
+            "list": "A TMDB list (by link or ID)", "collection": "A TMDB collection (e.g. a franchise)",
+            "keyword": "Movies with a TMDB keyword"},
+        "trakt_charts": TRAKT_CHARTS,
+        "filter_keys": FILTER_KEYS,
+    }
+
+
+@app.post("/api/auth/plex/start")
+def plex_start(body: dict = Body(default={})):
+    try:
+        return plex_auth.start_pin(body.get("forward_url"))
+    except Exception as e:
+        raise HTTPException(502, f"Couldn't reach plex.tv: {e.__class__.__name__}")
+
+
+_pending_servers: dict = {}
+
+
+@app.get("/api/auth/plex/poll")
+def plex_poll(pin_id: int):
+    try:
+        token = plex_auth.check_pin(pin_id)
+    except Exception as e:
+        raise HTTPException(502, f"Couldn't reach plex.tv: {e.__class__.__name__}")
+    if not token:
+        return {"status": "waiting"}
+    servers = plex_auth.discover_servers(token)
+    _pending_servers.clear()
+    for s in servers:
+        _pending_servers[s["id"]] = s
+    public = [{"id": s["id"], "name": s["name"], "owned": s["owned"], "reachable": bool(s["url"]),
+               "url": s["url"]} for s in servers]
+    # One reachable server we own: connect straight away.
+    reachable = [s for s in servers if s["url"]]
+    if len(reachable) == 1:
+        _save_connection(reachable[0]["url"], reachable[0]["token"])
+        return {"status": "connected", "servers": public}
+    return {"status": "choose", "servers": public}
+
+
+def _save_connection(url: str, token: str):
+    from .plex_backend import PlexBackend
+    try:
+        b = PlexBackend(url, token)
+        b.libraries()
+    except Exception as e:
+        raise HTTPException(400, f"Couldn't connect to Plex at {url}: {e.__class__.__name__}: {e}")
+    db.set_setting("connection", {"mode": "plex", "url": url, "token": token})
+    set_backend(b)
+
+
+@app.post("/api/auth/plex/select")
+def plex_select(body: dict = Body(...)):
+    s = _pending_servers.get(body.get("id"))
+    if not s:
+        raise HTTPException(400, "Sign in again: that server list has expired.")
+    url = body.get("url") or s["url"]
+    if not url:
+        raise HTTPException(400, "Shelfwise can't reach that server. Enter its address manually.")
+    _save_connection(url, s["token"])
+    return {"ok": True}
+
+
+@app.post("/api/setup/manual")
+def setup_manual(body: dict = Body(...)):
+    url = str(body.get("url") or "").strip()
+    token = str(body.get("token") or "").strip()
+    if not url or not token:
+        raise HTTPException(400, "Enter both the Plex address and token.")
+    if not url.startswith("http"):
+        url = "http://" + url
+    _save_connection(url, token)
+    return {"ok": True}
+
+
+@app.post("/api/setup/demo")
+def setup_demo():
+    db.set_setting("connection", {"mode": "demo"})
+    set_backend(DemoBackend())
+    return {"ok": True}
+
+
+@app.post("/api/disconnect")
+def disconnect():
+    db.set_setting("connection", None)
+    set_backend(None)
+    return {"ok": True}
+
+
+@app.get("/api/settings")
+def get_settings():
+    def mask(v):
+        return (v[:4] + "…" + v[-4:]) if v and len(v) > 10 else ("set" if v else "")
+    return {"tmdb_key": mask(db.get_setting("tmdb_key", "")),
+            "trakt_client_id": mask(db.get_setting("trakt_client_id", ""))}
+
+
+@app.post("/api/settings")
+def save_settings(body: dict = Body(...)):
+    for k in ("tmdb_key", "trakt_client_id"):
+        if k in body:
+            v = str(body[k] or "").strip()
+            if "…" in v:
+                continue  # unchanged masked value
+            db.set_setting(k, v or None)
+    return get_settings()
+
+
+# ---------------------------------------------------------------------------
+# Libraries
+# ---------------------------------------------------------------------------
+@app.get("/api/libraries")
+def libraries():
+    return [l.to_dict() for l in backend().libraries()]
+
+
+@app.get("/api/libraries/{lib_key}/options")
+def library_options(lib_key: str, fresh: bool = False):
+    b = backend()
+    if b.library(lib_key) is None:
+        raise HTTPException(404, "Library not found.")
+    if fresh:
+        b.invalidate(lib_key)
+    return b.options(lib_key)
+
+
+@app.get("/api/libraries/{lib_key}/plex-collections")
+def library_collections(lib_key: str):
+    return backend().plex_collections(lib_key)
+
+
+@app.get("/api/libraries/{lib_key}/search")
+def library_search(lib_key: str, q: str = ""):
+    q = q.strip().lower()
+    items = [i for i in backend().all_items(lib_key) if q in i.title.lower()] if q else []
+    return [i.card() for i in items[:40]]
+
+
+@app.get("/api/image")
+def image(path: str):
+    if not (path.startswith("/library/") or path.startswith("/demo/")):
+        raise HTTPException(400, "Bad image path.")
+    try:
+        data, ctype = backend().image(path)
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(404, "Image not available.")
+    return Response(data, media_type=ctype, headers={"Cache-Control": "public, max-age=86400"})
+
+
+# ---------------------------------------------------------------------------
+# Collections
+# ---------------------------------------------------------------------------
+@app.get("/api/collections")
+def list_collections():
+    return db.list_collections()
+
+
+@app.post("/api/collections")
+def create_collection(body: dict = Body(...)):
+    rule = rules.normalize(body.get("rule", body))
+    existing = [c for c in db.list_collections()
+                if c["rule"]["name"].lower() == rule["name"].lower() and c["rule"]["library"] == rule["library"]]
+    if existing:
+        raise HTTPException(400, f"You already have a collection called “{rule['name']}” in this library.")
+    row = db.add_collection(rule)
+    if body.get("build"):
+        row["result"] = rules.run_collection(row["id"], backend())
+    return row
+
+
+@app.post("/api/collections/bulk")
+def create_bulk(body: dict = Body(...)):
+    created, skipped = [], []
+    have = {(c["rule"]["library"], c["rule"]["name"].lower()) for c in db.list_collections()}
+    for r in body.get("rules", []):
+        try:
+            rule = rules.normalize(r)
+        except rules.RuleError as e:
+            skipped.append({"name": r.get("name"), "reason": str(e)})
+            continue
+        if (rule["library"], rule["name"].lower()) in have:
+            skipped.append({"name": rule["name"], "reason": "already exists"})
+            continue
+        have.add((rule["library"], rule["name"].lower()))
+        created.append(db.add_collection(rule))
+    results = []
+    if body.get("build"):
+        b = backend()
+        for row in created:
+            results.append({"id": row["id"], **rules.run_collection(row["id"], b)})
+    return {"created": len(created), "skipped": skipped, "results": results}
+
+
+@app.get("/api/collections/{cid}")
+def get_collection(cid: int):
+    row = db.get_collection(cid)
+    if not row:
+        raise HTTPException(404, "Not found.")
+    return row
+
+
+@app.put("/api/collections/{cid}")
+def update_collection(cid: int, body: dict = Body(...)):
+    old = db.get_collection(cid)
+    if not old:
+        raise HTTPException(404, "Not found.")
+    rule = rules.normalize(body.get("rule", body))
+    renamed = old["rule"]["name"] != rule["name"] or old["rule"]["library"] != rule["library"]
+    row = db.update_collection(cid, rule)
+    if renamed and body.get("remove_old"):
+        try:
+            backend().delete_collection(old["rule"]["library"], old["rule"]["name"])
+        except Exception as e:
+            log.warning("Couldn't remove renamed collection: %s", e)
+    if body.get("build"):
+        row["result"] = rules.run_collection(cid, backend())
+    return row
+
+
+@app.delete("/api/collections/{cid}")
+def delete_collection(cid: int, remove_from_plex: bool = False):
+    row = db.get_collection(cid)
+    if not row:
+        raise HTTPException(404, "Not found.")
+    removed = False
+    if remove_from_plex:
+        removed = backend().delete_collection(row["rule"]["library"], row["rule"]["name"])
+    db.delete_collection(cid)
+    return {"ok": True, "removed_from_plex": removed}
+
+
+@app.post("/api/collections/{cid}/run")
+def run_one(cid: int):
+    return rules.run_collection(cid, backend())
+
+
+@app.post("/api/run-all")
+def run_all():
+    b = backend()
+    out = []
+    for row in db.list_collections():
+        if row["rule"].get("enabled", True) and not row["rule"].get("draft"):
+            out.append({"id": row["id"], "name": row["rule"]["name"], **rules.run_collection(row["id"], b)})
+    return out
+
+
+@app.post("/api/preview")
+def preview(body: dict = Body(...)):
+    return rules.preview(body.get("rule", body), backend(), rules.settings_dict())
+
+
+@app.get("/api/runs")
+def runs():
+    return db.recent_runs()
+
+
+# ---------------------------------------------------------------------------
+# Starter packs & Kometa import
+# ---------------------------------------------------------------------------
+@app.get("/api/starter-packs/{lib_key}")
+def get_packs(lib_key: str):
+    return starter_packs.packs(backend(), lib_key, rules.settings_dict())
+
+
+@app.post("/api/import/kometa")
+def import_kometa(body: dict = Body(...)):
+    files = body.get("files") or []
+    if body.get("text"):
+        files.append({"name": "pasted.yml", "content": body["text"]})
+    if not files:
+        raise HTTPException(400, "Paste some Kometa YAML or choose files.")
+    result = kometa_import.parse_files(files)
+    b = backend(required=False)
+    libs = b.libraries() if b else []
+    by_title = {l.title.lower(): l for l in libs}
+    # Turn config.yml defaults into starter-pack rules for the matching library.
+    pack_rules = []
+    if b:
+        settings = rules.settings_dict()
+        cache: dict = {}
+        for p in result["packs"]:
+            lib = by_title.get(p["library"].lower())
+            p["library_key"] = lib.key if lib else None
+            if not p["pack"] or not lib:
+                continue
+            if lib.key not in cache:
+                cache[lib.key] = {x["id"]: x for x in starter_packs.packs(b, lib.key, settings)}
+            pack = cache[lib.key].get(p["pack"])
+            if pack:
+                p["count"] = len(pack["rules"])
+                for r in pack["rules"]:
+                    pack_rules.append({**r, "draft": True, "_from": f"default: {p['default']}"})
+    result["pack_rules"] = pack_rules
+    result["plex_libraries"] = [l.to_dict() for l in libs]
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Static UI
+# ---------------------------------------------------------------------------
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+# ---------------------------------------------------------------------------
+# Scheduler
+# ---------------------------------------------------------------------------
+_scheduler: Optional[BackgroundScheduler] = None
+
+
+def scheduled_tick():
+    b = backend(required=False)
+    if b is None:
+        return
+    for cid in rules.due_collections():
+        res = rules.run_collection(cid, b)
+        log.info("Scheduled build of #%s: %s", cid, res.get("message"))
+
+
+def startup():
+    global _scheduler
+    db.connect()
+    if _scheduler is None and not getattr(app.state, "no_scheduler", False):
+        _scheduler = BackgroundScheduler(daemon=True)
+        _scheduler.add_job(scheduled_tick, "interval", minutes=15, id="tick", max_instances=1,
+                           coalesce=True)
+        _scheduler.start()
+        log.info("Shelfwise %s started (config: %s)", config.VERSION, config.CONFIG_DIR)
+
+
+def shutdown():
+    if _scheduler:
+        _scheduler.shutdown(wait=False)

@@ -1,0 +1,14 @@
+services:
+  shelfwise:
+    build: .
+    # image: ghcr.io/YOUR_GITHUB_USER/shelfwise:latest
+    container_name: shelfwise
+    ports:
+      - "8765:8765"
+    volumes:
+      - ./data:/config
+    environment:
+      - TZ=America/New_York
+      - PUID=99
+      - PGID=100
+    restart: unless-stopped

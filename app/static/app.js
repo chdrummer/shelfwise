@@ -1,0 +1,766 @@
+/* Shelfwise UI — plain JavaScript, no build step. */
+"use strict";
+
+const $ = (sel, el = document) => el.querySelector(sel);
+const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
+const app = $("#app");
+
+const S = { status: null, meta: null, libs: [], lib: localStorage.getItem("sw.lib") || null, collections: [], options: {} };
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method, headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let data = null;
+  try { data = await res.json(); } catch (_) { /* empty */ }
+  if (!res.ok) throw new Error((data && data.detail) || `Request failed (${res.status})`);
+  return data;
+}
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+function toast(msg, bad = false) {
+  const t = document.createElement("div");
+  t.className = "toast" + (bad ? " bad" : "");
+  t.textContent = msg;
+  $("#toasts").appendChild(t);
+  setTimeout(() => t.remove(), bad ? 6000 : 3200);
+}
+function ago(ts) {
+  if (!ts) return "never";
+  const s = Date.now() / 1000 - ts;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
+}
+const img = (thumb) => (thumb ? `/api/image?path=${encodeURIComponent(thumb)}` : "");
+const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
+function modal(html, onMount) {
+  const m = $("#modal");
+  $("#modal-body").innerHTML = html;
+  m.hidden = false;
+  if (onMount) onMount($("#modal-body"));
+}
+function closeModal() { $("#modal").hidden = true; $("#modal-body").innerHTML = ""; }
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" || e.target.classList.contains("modal-x")) closeModal(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+
+function confirmBox(title, text, okLabel = "Confirm", extraHtml = "") {
+  return new Promise((resolve) => {
+    modal(`<h2>${esc(title)}</h2><p class="muted">${text}</p>${extraHtml}
+      <div class="row end" style="margin-top:18px"><button data-a="no">Cancel</button><button class="primary" data-a="yes">${esc(okLabel)}</button></div>`,
+    (el) => {
+      el.querySelector('[data-a="no"]').onclick = () => { closeModal(); resolve(null); };
+      el.querySelector('[data-a="yes"]').onclick = () => { const r = { el: el.cloneNode(true), checks: {} };
+        $$("input[type=checkbox]", el).forEach((c) => (r.checks[c.name] = c.checked)); closeModal(); resolve(r); };
+    });
+  });
+}
+
+function sourceLabel(s) {
+  const m = S.meta || {};
+  if (s.type === "plex") {
+    const f = s.filters || {}, bits = [];
+    if (f.genres?.length) bits.push(f.genres.join(f.genre_mode === "all" ? " + " : " / "));
+    if (f.decade) bits.push(`${f.decade}s`);
+    if (f.year_min || f.year_max) bits.push(`${f.year_min || "…"}–${f.year_max || "…"}`);
+    if (f.studio) bits.push([].concat(f.studio).join(", "));
+    if (f.actor) bits.push(`with ${[].concat(f.actor).join(", ")}`);
+    if (f.director) bits.push(`by ${[].concat(f.director).join(", ")}`);
+    if (f.content_rating?.length) bits.push([].concat(f.content_rating).join("/"));
+    if (f.unwatched) bits.push("unwatched");
+    if (f.watched) bits.push("watched");
+    if (f.added_within_days) bits.push(`added ≤${f.added_within_days}d`);
+    if (f.min_rating) bits.push(`★ ${f.min_rating}+`);
+    if (f.title_contains) bits.push(`“${f.title_contains}”`);
+    return "Library" + (bits.length ? ": " + bits.join(", ") : ": everything");
+  }
+  if (s.type === "tmdb") {
+    const short = { list: "TMDB list", collection: "TMDB collection", keyword: "TMDB keyword" };
+    return short[s.list] ? `${short[s.list]} ${s.id || ""}`.trim() : "TMDB · " + ((m.tmdb_lists || {})[s.list] || s.list);
+  }
+  if (s.type === "trakt") return s.url ? "Trakt list" : "Trakt · " + ((m.trakt_charts || {})[s.chart] || s.chart);
+  if (s.type === "mdblist") return "MDBList list";
+  if (s.type === "items") return `${(s.keys || []).length} hand-picked titles`;
+  return s.type;
+}
+
+// ---------------------------------------------------------------------------
+// boot & routing
+// ---------------------------------------------------------------------------
+async function refreshStatus() {
+  S.status = await api("GET", "/api/status");
+  const pill = $("#server-pill");
+  if (S.status.connected) {
+    pill.innerHTML = `<span class="dot ${S.status.demo ? "demo" : ""}"></span><b>${esc(S.status.server_name || "Plex")}</b>${S.status.demo ? " (demo)" : ""}`;
+  } else pill.textContent = "";
+}
+async function loadLibs() {
+  S.libs = await api("GET", "/api/libraries");
+  if (!S.libs.find((l) => l.key === S.lib)) S.lib = S.libs[0]?.key || null;
+}
+async function libOptions(key) {
+  if (!S.options[key]) S.options[key] = await api("GET", `/api/libraries/${key}/options`);
+  return S.options[key];
+}
+function setLib(key) { S.lib = key; localStorage.setItem("sw.lib", key); }
+
+async function route() {
+  closeModal();
+  const hash = location.hash.slice(1) || "/";
+  const [path, query] = hash.split("?");
+  const params = new URLSearchParams(query || "");
+  try {
+    if (!S.status) await refreshStatus();
+    if (!S.meta) S.meta = await api("GET", "/api/meta");
+    if (!S.status.connected && !path.startsWith("/setup")) { location.hash = "#/setup"; return; }
+    $("#topbar").hidden = path.startsWith("/setup");
+    $$("#nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#" + path || (path.startsWith("/edit") && a.dataset.route === "home")));
+    if (S.status.connected && !S.libs.length) await loadLibs();
+    if (path.startsWith("/setup")) return viewSetup(params);
+    if (path === "/") return viewHome();
+    if (path.startsWith("/edit/")) return viewEditor(path.split("/")[2], params);
+    if (path === "/packs") return viewPacks();
+    if (path === "/import") return viewImport();
+    if (path === "/settings") return viewSettings();
+    app.innerHTML = `<div class="empty-state"><h2>Page not found</h2><a href="#/">Go home</a></div>`;
+  } catch (e) {
+    app.innerHTML = `<div class="card"><h2>Something went wrong</h2><p class="muted">${esc(e.message)}</p>
+      <div class="row"><button onclick="location.reload()">Reload</button><a class="btn" href="#/settings">Settings</a></div></div>`;
+  }
+}
+window.addEventListener("hashchange", route);
+
+// ---------------------------------------------------------------------------
+// setup
+// ---------------------------------------------------------------------------
+function viewSetup(params) {
+  const step = params.get("step") || (S.status.connected ? "extras" : "connect");
+  const dots = (n) => `<div class="steps">${[1, 2, 3].map((i) => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</div>`;
+  if (step === "connect") {
+    app.innerHTML = `<div class="setup">${dots(1)}
+      <img class="logo" src="/static/icon.svg" alt="">
+      <h1>Welcome to Shelfwise</h1>
+      <p class="lead">Build and manage Plex collections in a few clicks. You'll see exactly what goes in before anything changes.</p>
+      <button class="primary big" id="plex-signin">Sign in with Plex</button>
+      <div id="signin-state" class="muted small" style="margin-top:14px"></div>
+      <details class="more"><summary>Other ways to connect</summary>
+        <div class="card stack">
+          <h3>Enter your server address</h3>
+          <label class="field"><span>Plex address (for example http://192.168.1.10:32400)</span><input type="url" id="m-url" placeholder="http://192.168.1.10:32400"></label>
+          <label class="field"><span>Plex token (<a href="https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" target="_blank" rel="noopener">how to find it</a>)</span><input type="password" id="m-token"></label>
+          <div class="row end"><button id="m-go">Connect</button></div>
+        </div>
+        <div class="card"><h3>Just look around</h3><p class="muted small">Try Shelfwise on a pretend library. Nothing touches your real server.</p><button id="demo-go">Use demo data</button></div>
+      </details></div>`;
+    $("#plex-signin").onclick = plexSignIn;
+    $("#m-go").onclick = async () => {
+      try { await api("POST", "/api/setup/manual", { url: $("#m-url").value, token: $("#m-token").value });
+        await afterConnect(); } catch (e) { toast(e.message, true); }
+    };
+    $("#demo-go").onclick = async () => { await api("POST", "/api/setup/demo"); await afterConnect(); };
+    return;
+  }
+  if (step === "extras") {
+    app.innerHTML = `<div class="setup">${dots(2)}
+      <h1>Optional extras</h1>
+      <p class="lead">Free API keys unlock trending and popular lists. You can skip this and add them later in Settings.</p>
+      <div class="card stack">
+        <label class="field"><span>TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a></span><input type="password" id="x-tmdb" placeholder="Paste your TMDB key"></label>
+        <label class="field"><span>Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a> (any name, redirect urn:ietf:wg:oauth:2.0:oob)</span><input type="password" id="x-trakt" placeholder="Paste your Trakt Client ID"></label>
+        <p class="small muted">MDBList public lists work without a key.</p>
+        <div class="row end"><button class="ghost" id="x-skip">Skip for now</button><button class="primary" id="x-save">Save and continue</button></div>
+      </div></div>`;
+    $("#x-skip").onclick = () => (location.hash = "#/setup?step=done");
+    $("#x-save").onclick = async () => {
+      await api("POST", "/api/settings", { tmdb_key: $("#x-tmdb").value, trakt_client_id: $("#x-trakt").value });
+      location.hash = "#/setup?step=done";
+    };
+    return;
+  }
+  // done
+  app.innerHTML = `<div class="setup">${dots(3)}
+    <h1>You're all set</h1>
+    <p class="lead">Connected to <b>${esc(S.status.server_name)}</b> with ${S.libs.length} ${S.libs.length === 1 ? "library" : "libraries"}: ${S.libs.map((l) => esc(l.title)).join(", ")}.</p>
+    <div class="row" style="justify-content:center"><a class="btn primary big" href="#/packs">Pick some starter packs</a><a class="btn big" href="#/edit/new">Make my own</a></div>
+    <p class="small muted" style="margin-top:20px">Coming from Kometa? <a href="#/import">Import your config</a>.</p></div>`;
+}
+
+async function afterConnect() {
+  S.options = {}; S.libs = [];
+  await refreshStatus();
+  await loadLibs();
+  location.hash = "#/setup?step=extras";
+}
+
+async function plexSignIn() {
+  const state = $("#signin-state");
+  const popup = window.open("", "plexauth", "width=600,height=740");
+  let pin;
+  try { pin = await api("POST", "/api/auth/plex/start", {}); }
+  catch (e) { if (popup) popup.close(); state.textContent = e.message; return; }
+  if (popup) popup.location = pin.auth_url;
+  state.innerHTML = popup
+    ? `<span class="spinner"></span> Waiting for you to approve in the Plex window…`
+    : `Your browser blocked the pop-up. <a href="${esc(pin.auth_url)}" target="_blank" rel="noopener">Open the Plex sign-in page</a>, then come back here.`;
+  const started = Date.now();
+  while (Date.now() - started < 5 * 60 * 1000) {
+    await new Promise((r) => setTimeout(r, 2000));
+    let r;
+    try { r = await api("GET", `/api/auth/plex/poll?pin_id=${pin.pin_id}`); } catch (e) { state.textContent = e.message; return; }
+    if (r.status === "waiting") continue;
+    if (popup) popup.close();
+    if (r.status === "connected") { await afterConnect(); return; }
+    // choose a server
+    state.innerHTML = `<div class="card"><h3>Which server?</h3><div class="server-pick">${r.servers.map((s) => `
+      <button data-id="${esc(s.id)}" ${s.reachable ? "" : 'data-unreachable="1"'}><span>${esc(s.name)}${s.owned ? "" : ' <span class="badge">shared with you</span>'}</span>
+      <span class="small ${s.reachable ? "muted" : "danger"}">${s.reachable ? esc(s.url) : "can't reach it"}</span></button>`).join("")}</div>
+      <p class="small muted">If Shelfwise can't reach your server, enter its address below.</p>
+      <input type="url" id="sv-url" placeholder="http://192.168.1.10:32400"></div>`;
+    $$(".server-pick button", state).forEach((b) => (b.onclick = async () => {
+      try { await api("POST", "/api/auth/plex/select", { id: b.dataset.id, url: $("#sv-url").value || null }); await afterConnect(); }
+      catch (e) { toast(e.message, true); }
+    }));
+    return;
+  }
+  state.textContent = "Sign-in timed out. Try again.";
+}
+
+// ---------------------------------------------------------------------------
+// home
+// ---------------------------------------------------------------------------
+function libTabs(onPick) {
+  if (S.libs.length < 2) return "";
+  return `<div class="tabs">${S.libs.map((l) => `<button data-lib="${l.key}" class="${l.key === S.lib ? "on" : ""}">${esc(l.title)}</button>`).join("")}</div>`;
+}
+function wireLibTabs(rerender) {
+  $$(".tabs [data-lib]").forEach((b) => (b.onclick = () => { setLib(b.dataset.lib); rerender(); }));
+}
+
+async function viewHome() {
+  S.collections = await api("GET", "/api/collections");
+  const mine = S.collections.filter((c) => c.rule.library === S.lib);
+  const drafts = mine.filter((c) => c.rule.draft);
+  const live = mine.filter((c) => !c.rule.draft);
+  const sched = S.meta.schedules;
+  const card = (c) => {
+    const r = c.rule;
+    const st = c.last_status ? `<div class="status-line ${c.last_status}">${c.last_status === "ok" ? "✓" : c.last_status === "error" ? "⚠" : "•"} ${esc(c.last_message || "")} · ${ago(c.last_run)}</div>`
+      : `<div class="status-line muted">${r.draft ? "Not built yet — preview it first" : "Not built yet"}</div>`;
+    return `<div class="col-card ${r.draft ? "draft" : ""}" data-id="${c.id}">
+      <div class="row"><h3>${esc(r.name)}</h3><span class="spacer"></span>${r.draft ? '<span class="badge accent">draft</span>' : ""}${!r.enabled ? '<span class="badge">paused</span>' : ""}</div>
+      <div class="meta">${r.sources.map((s) => esc(sourceLabel(s))).join("<br>")}</div>
+      <div class="meta">${esc(sched[r.schedule] || r.schedule)}${r.limit ? ` · max ${r.limit}` : ""}${r.mode === "append" ? " · add-only" : ""}</div>
+      ${st}
+      <div class="actions">
+        ${r.draft ? `<button class="primary" data-a="edit">Preview & build</button>` : `<button class="primary" data-a="run">Build now</button><button data-a="edit">Edit</button>`}
+        <span class="spacer"></span><button class="ghost danger" data-a="del" title="Delete">Delete</button>
+      </div></div>`;
+  };
+  const libName = S.libs.find((l) => l.key === S.lib)?.title || "";
+  app.innerHTML = `
+    <div class="page-head"><div><h1>Collections</h1><p class="muted" style="margin:0">${live.length} managed in ${esc(libName)}${drafts.length ? ` · ${drafts.length} drafts` : ""}</p></div>
+      <span class="spacer"></span>
+      ${live.length ? '<button id="run-all">Build all</button>' : ""}
+      <a class="btn primary" href="#/edit/new">+ New collection</a></div>
+    ${libTabs()}
+    ${!mine.length ? `<div class="card empty-state"><h2>No collections here yet</h2>
+        <p class="muted">The quickest start is a starter pack: decades, genres, studios and more, built from what you actually have.</p>
+        <div class="row"><a class="btn primary" href="#/packs">Browse starter packs</a><a class="btn" href="#/edit/new">Make my own</a><a class="btn" href="#/import">Import from Kometa</a></div></div>` : ""}
+    ${drafts.length ? `<div class="section-title"><h2>Drafts</h2><span class="muted small">Imported or saved without building. Preview each one, then build it.</span></div>
+       <div class="col-list" style="margin-bottom:28px">${drafts.map(card).join("")}</div>` : ""}
+    ${live.length ? `${drafts.length ? '<div class="section-title"><h2>Live</h2></div>' : ""}<div class="col-list">${live.map(card).join("")}</div>` : ""}`;
+  wireLibTabs(viewHome);
+  if ($("#run-all")) $("#run-all").onclick = async (e) => {
+    e.target.disabled = true; e.target.innerHTML = '<span class="spinner"></span> Building…';
+    try { const r = await api("POST", "/api/run-all"); const bad = r.filter((x) => x.status === "error").length;
+      toast(bad ? `Built ${r.length - bad}, ${bad} had problems` : `Built ${r.length} collections`, !!bad); }
+    catch (err) { toast(err.message, true); }
+    viewHome();
+  };
+  $$(".col-card").forEach((el) => {
+    const id = el.dataset.id;
+    el.querySelectorAll("[data-a]").forEach((b) => (b.onclick = async () => {
+      const a = b.dataset.a;
+      if (a === "edit") location.hash = `#/edit/${id}`;
+      if (a === "run") {
+        b.disabled = true; b.innerHTML = '<span class="spinner"></span>';
+        try { const r = await api("POST", `/api/collections/${id}/run`); toast(r.message, r.status === "error"); }
+        catch (err) { toast(err.message, true); }
+        viewHome();
+      }
+      if (a === "del") {
+        const c = S.collections.find((x) => String(x.id) === id);
+        const ok = await confirmBox(`Delete “${c.rule.name}”?`, "Shelfwise will stop managing it.", "Delete",
+          c.rule.draft ? "" : `<label class="check"><input type="checkbox" name="plex" checked> Also remove the collection from Plex</label>`);
+        if (!ok) return;
+        await api("DELETE", `/api/collections/${id}?remove_from_plex=${!!ok.checks.plex}`);
+        toast("Deleted"); viewHome();
+      }
+    }));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// filter form (used by library sources and the "only keep" filters)
+// ---------------------------------------------------------------------------
+let formSeq = 0;
+function filterForm(f, opts, onChange, { compact = false } = {}) {
+  const wrap = document.createElement("div");
+  const gm = `gm${++formSeq}`;
+  const genres = opts.genres || [];
+  const ratings = opts.content_ratings || [];
+  const sel = (arr, v) => [].concat(arr || []).map(String).includes(String(v));
+  const watch = f.unwatched ? "unwatched" : f.watched ? "watched" : "";
+  wrap.innerHTML = `
+    <div class="filter-grid">
+      <div class="wide"><span class="small muted">Genres ${genres.length ? "" : "(none found)"}</span>
+        <div class="chips" data-k="genres">${genres.slice(0, 40).map((g) => `<button type="button" class="chip ${sel(f.genres, g.name) ? "on" : ""}" data-v="${esc(g.name)}">${esc(g.name)}<span class="n">${g.count}</span></button>`).join("")}</div>
+        <div class="row small" style="margin-top:6px"><label class="check"><input type="radio" name="${gm}" value="any" ${f.genre_mode !== "all" ? "checked" : ""}> any of these</label>
+          <label class="check"><input type="radio" name="${gm}" value="all" ${f.genre_mode === "all" ? "checked" : ""}> all of these</label></div></div>
+      <label class="field"><span>Decade</span><select data-k="decade"><option value="">Any</option>${(opts.decades || []).map((d) => `<option value="${d.name}" ${String(f.decade) === String(d.name) ? "selected" : ""}>${d.name}s (${d.count})</option>`).join("")}</select></label>
+      <div class="grid2"><label class="field"><span>Year from</span><input type="number" data-k="year_min" value="${esc(f.year_min || "")}" placeholder="1900"></label>
+        <label class="field"><span>to</span><input type="number" data-k="year_max" value="${esc(f.year_max || "")}" placeholder="${new Date().getFullYear()}"></label></div>
+      <label class="field"><span>Studio</span><input type="text" data-k="studio" list="dl-studios" value="${esc([].concat(f.studio || []).join(", "))}" placeholder="e.g. A24"></label>
+      <label class="field"><span>Watched?</span><select data-k="watch"><option value="">Doesn't matter</option><option value="unwatched" ${watch === "unwatched" ? "selected" : ""}>Unwatched only</option><option value="watched" ${watch === "watched" ? "selected" : ""}>Watched only</option></select></label>
+      ${compact ? "" : `<label class="field"><span>Actor</span><input type="text" data-k="actor" value="${esc([].concat(f.actor || []).join(", "))}" placeholder="Name, or several separated by commas"></label>
+      <label class="field"><span>Director</span><input type="text" data-k="director" value="${esc([].concat(f.director || []).join(", "))}"></label>`}
+      <label class="field"><span>Minimum rating (0–10)</span><input type="number" step="0.5" min="0" max="10" data-k="min_rating" value="${esc(f.min_rating || "")}" placeholder="e.g. 7"></label>
+      <label class="field"><span>Added to Plex</span><select data-k="added_within_days"><option value="">Any time</option>${[7, 14, 30, 90, 180, 365].map((d) => `<option value="${d}" ${String(f.added_within_days) === String(d) ? "selected" : ""}>In the last ${d} days</option>`).join("")}</select></label>
+      ${ratings.length ? `<div class="wide"><span class="small muted">Content rating</span><div class="chips" data-k="content_rating">${ratings.map((r) => `<button type="button" class="chip ${sel(f.content_rating, r.name) ? "on" : ""}" data-v="${esc(r.name)}">${esc(r.name)}</button>`).join("")}</div></div>` : ""}
+    </div>
+    <datalist id="dl-studios">${(opts.studios || []).map((s) => `<option value="${esc(s.name)}">`).join("")}</datalist>`;
+  const list = (v) => v.split(",").map((s) => s.trim()).filter(Boolean);
+  $$(".chips[data-k]", wrap).forEach((box) => {
+    box.addEventListener("click", (e) => {
+      const b = e.target.closest(".chip"); if (!b) return;
+      b.classList.toggle("on");
+      f[box.dataset.k] = $$(".chip.on", box).map((x) => x.dataset.v);
+      if (!f[box.dataset.k].length) delete f[box.dataset.k];
+      onChange();
+    });
+  });
+  $$("input[type=radio]", wrap).forEach((r) => (r.onchange = () => { f.genre_mode = r.value; onChange(); }));
+  $$("[data-k]", wrap).forEach((el) => {
+    if (el.classList.contains("chips")) return;
+    el.addEventListener("input", () => {
+      const k = el.dataset.k, v = el.value.trim();
+      if (k === "watch") { delete f.unwatched; delete f.watched; if (v) f[v] = true; }
+      else if (!v) delete f[k];
+      else if (["studio", "actor", "director"].includes(k)) f[k] = list(v);
+      else if (["decade", "year_min", "year_max", "added_within_days"].includes(k)) f[k] = parseInt(v, 10);
+      else if (k === "min_rating") f[k] = parseFloat(v);
+      else f[k] = v;
+      onChange();
+    });
+  });
+  return wrap;
+}
+
+// ---------------------------------------------------------------------------
+// preview rendering
+// ---------------------------------------------------------------------------
+function renderPreview(el, p) {
+  const added = new Set(p.exists ? p.added_keys : []);
+  const diff = p.exists
+    ? `${p.to_add ? `<span class="badge good">+${p.to_add} new</span>` : ""}${p.to_remove ? `<span class="badge bad">−${p.to_remove} removed</span>` : ""}${!p.to_add && !p.to_remove ? '<span class="badge">no changes</span>' : ""}`
+    : '<span class="badge accent">new collection</span>';
+  el.innerHTML = `
+    <div class="pv-summary"><span class="pv-total">${p.total}</span><span class="muted">items will be in “${esc(p.name)}”</span>${diff}</div>
+    <div class="small muted" style="margin-bottom:10px">${p.sources.map((s) => `${esc(s.label)}: ${s.error ? `<span class="danger">${esc(s.error)}</span>` : `${s.found} in your library${s.missing ? `, ${s.missing} not owned` : ""}`}`).join(" · ")}</div>
+    ${p.warnings.length ? `<div class="warnings">${p.warnings.map(esc).join("<br>")}</div>` : ""}
+    ${p.total ? `<div class="posters">${p.items.map((i) => `<div class="poster ${added.has(i.key) ? "new" : ""}" title="${esc(i.title)}${i.year ? ` (${i.year})` : ""}">
+        <img class="img" loading="lazy" src="${img(i.thumb)}" alt="" onerror="this.style.visibility='hidden'"><div class="t">${esc(i.title)}${i.year ? ` <span class="muted">${i.year}</span>` : ""}</div></div>`).join("")}</div>`
+      : `<div class="pv-placeholder">Nothing matches yet. Try loosening the filters.</div>`}
+    ${p.missing_count ? `<details style="margin-top:14px"><summary class="muted">${p.missing_count} titles on the list that you don't have</summary>
+      <ul class="missing-list">${p.missing.map((m) => `<li>${esc(m.title)}${m.year ? ` (${m.year})` : ""}</li>`).join("")}</ul></details>` : ""}`;
+}
+
+async function peekRule(rule) {
+  modal(`<h2>${esc(rule.name)}</h2><div id="peek"><span class="spinner"></span> Building preview…</div>`);
+  try { const p = await api("POST", "/api/preview", rule); const el = $("#peek"); if (el) renderPreview(el, p); }
+  catch (e) { const el = $("#peek"); if (el) el.innerHTML = `<p class="danger">${esc(e.message)}</p>`; }
+}
+
+// ---------------------------------------------------------------------------
+// editor
+// ---------------------------------------------------------------------------
+const NEW_SOURCES = {
+  plex: { label: "From my library", hint: "Filter by genre, year, studio…", make: () => ({ type: "plex", filters: {} }) },
+  tmdb: { label: "TMDB list", hint: "Trending, popular, franchises", make: () => ({ type: "tmdb", list: "trending_week", limit: 50 }) },
+  trakt: { label: "Trakt", hint: "Charts or any public list", make: () => ({ type: "trakt", chart: "trending", limit: 50 }) },
+  mdblist: { label: "MDBList", hint: "Any public list link", make: () => ({ type: "mdblist", url: "" }) },
+  items: { label: "Hand-pick titles", hint: "Choose exactly what goes in", make: () => ({ type: "items", keys: [], titles: {} }) },
+};
+
+async function viewEditor(id, params) {
+  let row = null, rule;
+  if (id === "new") {
+    rule = { name: "", library: params.get("lib") || S.lib, sources: [NEW_SOURCES.plex.make()], filters: {}, sort: "title",
+      limit: null, mode: "sync", schedule: "daily", enabled: true, summary: "", sort_title: "", visibility: {} };
+  } else {
+    row = await api("GET", `/api/collections/${id}`);
+    rule = clone(row.rule);
+    rule.filters = rule.filters || {}; rule.visibility = rule.visibility || {};
+  }
+  const original = row ? clone(row.rule) : null;
+  let opts = await libOptions(rule.library);
+  const m = S.meta;
+
+  app.innerHTML = `
+    <div class="page-head"><div><a href="#/" class="small">← Collections</a><h1>${row ? "Edit collection" : "New collection"}</h1></div></div>
+    <div class="editor">
+      <div class="stack" id="form">
+        <div class="card stack">
+          <label class="field"><span>Name</span><input type="text" id="f-name" value="${esc(rule.name)}" placeholder="e.g. 80s Action"></label>
+          ${S.libs.length > 1 ? `<label class="field"><span>Library</span><select id="f-lib">${S.libs.map((l) => `<option value="${l.key}" ${l.key === rule.library ? "selected" : ""}>${esc(l.title)}</option>`).join("")}</select></label>` : ""}
+        </div>
+        <div class="card"><h3>What goes in it</h3><p class="small muted">Items from every source are combined.</p><div id="sources"></div>
+          <div class="add-source">${Object.entries(NEW_SOURCES).map(([k, v]) => `<button type="button" data-add="${k}">+ ${v.label}<small>${v.hint}</small></button>`).join("")}</div></div>
+        <div class="card stack"><h3>Fine-tune</h3>
+          <div class="grid2">
+            <label class="field"><span>Order</span><select id="f-sort">${Object.entries(m.sorts).map(([k, v]) => `<option value="${k}" ${rule.sort === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+            <label class="field"><span>Maximum items</span><input type="number" min="0" id="f-limit" value="${rule.limit || ""}" placeholder="No limit"></label>
+          </div>
+          <label class="field"><span>When the source changes</span><select id="f-mode">
+            <option value="sync" ${rule.mode === "sync" ? "selected" : ""}>Keep it in sync (add and remove items)</option>
+            <option value="append" ${rule.mode === "append" ? "selected" : ""}>Only add new items, never remove</option></select></label>
+          <details ${Object.keys(rule.filters).length ? "open" : ""}><summary class="muted">Only keep items that also match… <span class="small">(handy with TMDB/Trakt lists)</span></summary><div id="post-filters" style="margin-top:12px"></div></details>
+        </div>
+        <div class="card stack"><h3>How it shows in Plex</h3>
+          <label class="field"><span>Description</span><input type="text" id="f-summary" value="${esc(rule.summary)}" placeholder="Optional"></label>
+          <label class="field"><span>Sort title (controls where it sits in the list)</span><input type="text" id="f-sorttitle" value="${esc(rule.sort_title)}" placeholder="Optional, e.g. !01 Trending"></label>
+          <div><span class="small muted">Show on</span><div class="row" style="margin-top:4px">
+            ${[["library", "Library recommended"], ["home", "My Home"], ["shared", "Friends' Home"]].map(([k, l]) => `
+              <label class="check"><input type="checkbox" data-vis="${k}" ${rule.visibility[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
+            <p class="small muted" style="margin-top:4px">Leave all unticked to keep Plex's current setting.</p></div>
+        </div>
+        <div class="card stack"><h3>Keep it updated</h3>
+          <div class="grid2"><label class="field"><span>Rebuild</span><select id="f-sched">${Object.entries(m.schedules).map(([k, v]) => `<option value="${k}" ${rule.schedule === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+          <label class="check" style="align-self:end;padding-bottom:9px"><input type="checkbox" id="f-enabled" ${rule.enabled ? "checked" : ""}> Enabled</label></div>
+        </div>
+        <div class="sticky-actions row end">
+          <button class="ghost mobile-only" id="jump-pv">Preview <span id="pv-count"></span></button>
+          <span class="spacer mobile-only"></span>
+          <a class="btn ghost" href="#/">Cancel</a>
+          <button id="save">Save</button>
+          <button class="primary" id="save-build">Save and build</button>
+        </div>
+      </div>
+      <div class="preview-pane card">
+        <div class="row" style="margin-bottom:10px"><h3 style="margin:0">Preview</h3><span class="spacer"></span><label class="check small"><input type="checkbox" id="auto" checked> Auto</label><button id="pv-btn">Refresh</button></div>
+        <div id="pv"><div class="pv-placeholder">Your preview shows up here, so you can check it before anything is built.</div></div>
+      </div>
+    </div>`;
+
+  let seq = 0;
+  async function runPreview() {
+    if (!rule.name) rule.name = "Untitled";
+    const el = $("#pv"); if (!el) return;
+    const n = ++seq;
+    el.style.opacity = ".5";
+    if (!el.querySelector(".posters")) el.innerHTML = '<div class="pv-placeholder"><span class="spinner"></span></div>';
+    try {
+      const p = await api("POST", "/api/preview", rule);
+      if (n !== seq) return;
+      renderPreview(el, p);
+      const pc = $("#pv-count"); if (pc) pc.textContent = `(${p.total})`;
+    } catch (e) { if (n === seq) el.innerHTML = `<div class="warnings">${esc(e.message)}</div>`; }
+    el.style.opacity = "1";
+    if ($("#f-name").value.trim() === "") rule.name = "";
+  }
+  const autoPreview = debounce(() => { if ($("#auto")?.checked) runPreview(); }, 700);
+  const changed = () => autoPreview();
+
+  function renderSources() {
+    const box = $("#sources");
+    box.innerHTML = "";
+    rule.sources.forEach((s, i) => {
+      const el = document.createElement("div");
+      el.className = "source";
+      el.innerHTML = `<div class="source-head"><b>${esc(NEW_SOURCES[s.type]?.label || s.type)}</b>${rule.sources.length > 1 ? `<button class="ghost small danger" data-rm>Remove</button>` : ""}</div><div class="body"></div>`;
+      const body = $(".body", el);
+      if (s.type === "plex") {
+        s.filters = s.filters || {};
+        body.appendChild(filterForm(s.filters, opts, changed));
+      } else if (s.type === "tmdb") {
+        const needsId = ["list", "collection", "keyword"].includes(s.list);
+        body.innerHTML = `<div class="grid2"><label class="field"><span>Which list</span><select data-f="list">${Object.entries(m.tmdb_lists).map(([k, v]) => `<option value="${k}" ${s.list === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+          ${needsId ? `<label class="field"><span>Link or ID</span><input type="text" data-f="id" value="${esc(s.id || "")}" placeholder="https://www.themoviedb.org/collection/10"></label>`
+          : `<label class="field"><span>How many to check</span><input type="number" data-f="limit" value="${s.limit || 50}"></label>`}</div>
+          ${S.status.has_tmdb || S.status.demo ? "" : '<p class="small danger">Add a TMDB key in <a href="#/settings">Settings</a> first.</p>'}`;
+      } else if (s.type === "trakt") {
+        const mode = s.url !== undefined ? "url" : "chart";
+        body.innerHTML = `<div class="row small" style="margin-bottom:8px"><label class="check"><input type="radio" name="tm${i}" value="chart" ${mode === "chart" ? "checked" : ""}> A chart</label><label class="check"><input type="radio" name="tm${i}" value="url" ${mode === "url" ? "checked" : ""}> A list link</label></div>
+          ${mode === "chart" ? `<div class="grid2"><label class="field"><span>Chart</span><select data-f="chart">${Object.entries(m.trakt_charts).map(([k, v]) => `<option value="${k}" ${s.chart === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+            <label class="field"><span>How many</span><input type="number" data-f="limit" value="${s.limit || 50}"></label></div>`
+          : `<label class="field"><span>Trakt list link</span><input type="url" data-f="url" value="${esc(s.url || "")}" placeholder="https://trakt.tv/users/name/lists/list-name"></label>`}
+          ${S.status.has_trakt || S.status.demo ? "" : '<p class="small danger">Add a Trakt Client ID in <a href="#/settings">Settings</a> first.</p>'}`;
+        $$("input[type=radio]", body).forEach((r) => (r.onchange = () => {
+          if (r.value === "url") { delete s.chart; s.url = ""; } else { delete s.url; s.chart = "trending"; }
+          renderSources(); changed();
+        }));
+      } else if (s.type === "mdblist") {
+        body.innerHTML = `<label class="field"><span>MDBList list link</span><input type="url" data-f="url" value="${esc(s.url || "")}" placeholder="https://mdblist.com/lists/user/list-name"></label>`;
+      } else if (s.type === "items") {
+        s.titles = s.titles || {};
+        body.innerHTML = `<input type="text" placeholder="Search your library…" data-search>
+          <div class="pick-results" data-results></div>
+          <div class="small muted" style="margin-top:10px">Picked:</div><div class="chips" data-picked></div>`;
+        const drawPicked = () => {
+          $("[data-picked]", body).innerHTML = s.keys.map((k) => `<button type="button" class="chip on" data-k="${k}">${esc(s.titles[k] || k)} ✕</button>`).join("") || '<span class="small muted">Nothing yet</span>';
+        };
+        drawPicked();
+        $("[data-picked]", body).onclick = (e) => { const b = e.target.closest("[data-k]"); if (!b) return;
+          s.keys = s.keys.filter((k) => k !== b.dataset.k); drawPicked(); changed(); };
+        $("[data-search]", body).oninput = debounce(async (e) => {
+          const res = await api("GET", `/api/libraries/${rule.library}/search?q=${encodeURIComponent(e.target.value)}`);
+          $("[data-results]", body).innerHTML = res.map((r) => `<button type="button" class="chip" data-k="${r.key}" data-t="${esc(r.title)}">+ ${esc(r.title)}${r.year ? ` (${r.year})` : ""}</button>`).join("");
+        }, 250);
+        $("[data-results]", body).onclick = (e) => { const b = e.target.closest("[data-k]"); if (!b) return;
+          if (!s.keys.includes(b.dataset.k)) { s.keys.push(b.dataset.k); s.titles[b.dataset.k] = b.dataset.t; }
+          b.remove(); drawPicked(); changed(); };
+      }
+      $$("[data-f]", body).forEach((inp) => inp.addEventListener("input", () => {
+        const k = inp.dataset.f;
+        s[k] = k === "limit" ? parseInt(inp.value, 10) || null : inp.value;
+        if (k === "list") { renderSources(); }
+        changed();
+      }));
+      const rm = $("[data-rm]", el);
+      if (rm) rm.onclick = () => { rule.sources.splice(i, 1); renderSources(); changed(); };
+      box.appendChild(el);
+    });
+  }
+  function renderPostFilters() {
+    const box = $("#post-filters"); box.innerHTML = "";
+    box.appendChild(filterForm(rule.filters, opts, changed, { compact: true }));
+  }
+  renderSources();
+  renderPostFilters();
+
+  $$("[data-add]").forEach((b) => (b.onclick = () => {
+    rule.sources.push(NEW_SOURCES[b.dataset.add].make());
+    if (b.dataset.add !== "plex" && rule.sort === "title") { rule.sort = "source"; $("#f-sort").value = "source"; }
+    renderSources(); changed();
+  }));
+  $("#f-name").oninput = (e) => { rule.name = e.target.value; };
+  $("#f-name").onchange = changed;
+  if ($("#f-lib")) $("#f-lib").onchange = async (e) => {
+    rule.library = e.target.value; opts = await libOptions(rule.library);
+    rule.sources.forEach((s) => { if (s.type === "items") { s.keys = []; s.titles = {}; } });
+    renderSources(); renderPostFilters(); changed();
+  };
+  $("#f-sort").onchange = (e) => { rule.sort = e.target.value; changed(); };
+  $("#f-limit").oninput = (e) => { rule.limit = parseInt(e.target.value, 10) || null; changed(); };
+  $("#f-mode").onchange = (e) => { rule.mode = e.target.value; changed(); };
+  $("#f-summary").oninput = (e) => (rule.summary = e.target.value);
+  $("#f-sorttitle").oninput = (e) => (rule.sort_title = e.target.value);
+  $("#f-sched").onchange = (e) => (rule.schedule = e.target.value);
+  $("#f-enabled").onchange = (e) => (rule.enabled = e.target.checked);
+  $$("[data-vis]").forEach((c) => (c.onchange = () => {
+    rule.visibility = {};
+    if ($$("[data-vis]").some((x) => x.checked)) $$("[data-vis]").forEach((x) => (rule.visibility[x.dataset.vis] = x.checked));
+  }));
+  $("#pv-btn").onclick = runPreview;
+  $("#jump-pv").onclick = () => $(".preview-pane").scrollIntoView({ behavior: "smooth" });
+
+  async function save(build) {
+    rule.name = $("#f-name").value.trim();
+    if (!rule.name) { toast("Give the collection a name first.", true); $("#f-name").focus(); return; }
+    let removeOld = false;
+    if (original && original.name !== rule.name && !original.draft) {
+      const ok = await confirmBox("Renamed", `The Plex collection is called “${esc(original.name)}”. Shelfwise will build “${esc(rule.name)}”.`, "Continue",
+        `<label class="check"><input type="checkbox" name="rm" checked> Remove the old “${esc(original.name)}” from Plex</label>`);
+      if (!ok) return; removeOld = ok.checks.rm;
+    }
+    const btn = $(build ? "#save-build" : "#save");
+    btn.disabled = true; const label = btn.textContent; btn.innerHTML = '<span class="spinner"></span>';
+    try {
+      if (build) rule.draft = false;
+      const body = { rule, build, remove_old: removeOld };
+      const res = row ? await api("PUT", `/api/collections/${row.id}`, body) : await api("POST", "/api/collections", body);
+      if (res.result) toast(res.result.message, res.result.status === "error");
+      else toast("Saved");
+      location.hash = "#/";
+    } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = label; }
+  }
+  $("#save").onclick = () => save(false);
+  $("#save-build").onclick = () => save(true);
+  if (row || rule.sources.some((s) => s.type === "plex")) runPreview();
+}
+
+// ---------------------------------------------------------------------------
+// starter packs
+// ---------------------------------------------------------------------------
+async function viewPacks() {
+  app.innerHTML = `<div class="loading"><span class="spinner"></span></div>`;
+  const [packs, cols] = await Promise.all([api("GET", `/api/starter-packs/${S.lib}`), api("GET", "/api/collections")]);
+  const have = new Set(cols.filter((c) => c.rule.library === S.lib).map((c) => c.rule.name.toLowerCase()));
+  const libName = S.libs.find((l) => l.key === S.lib)?.title || "";
+  app.innerHTML = `
+    <div class="page-head"><div><h1>Starter packs</h1><p class="muted" style="margin:0">Built from what's actually in ${esc(libName)}. Untick anything you don't want, peek at any of them, then add.</p></div></div>
+    ${libTabs()}
+    ${packs.map((p, pi) => `<div class="card pack" data-pack="${pi}">
+      <div class="pack-head"><h3>${esc(p.title)}</h3><span class="muted small">${esc(p.description)}</span><span class="spacer"></span>
+        ${p.needs ? `<span class="badge warn">${esc(p.needs)}</span> <a class="small" href="#/settings">Settings</a>` : `<label class="check small"><input type="checkbox" data-all> Select all</label>`}</div>
+      <div class="pack-items">${p.rules.map((r, ri) => {
+        const exists = have.has(r.name.toLowerCase());
+        return `<div class="pack-item"><label class="check ${exists ? "exists" : ""}"><input type="checkbox" data-r="${ri}" ${exists || p.needs ? "disabled" : ""}> ${esc(r.name)}${exists ? ' <span class="badge">added</span>' : ""}</label>
+          ${p.needs ? "" : `<button class="ghost peek" data-peek="${ri}">peek</button>`}</div>`;
+      }).join("")}</div></div>`).join("")}
+    <div class="bottom-bar"><span id="sel-count" class="muted">Nothing selected</span><span class="spacer"></span>
+      <label class="check"><input type="checkbox" id="build-now" checked> Build them in Plex now</label>
+      <button class="primary" id="add-packs" disabled>Add</button></div>`;
+  wireLibTabs(viewPacks);
+  const update = () => {
+    const n = $$("[data-r]:checked").length;
+    $("#sel-count").textContent = n ? `${n} collection${n === 1 ? "" : "s"} selected` : "Nothing selected";
+    $("#add-packs").disabled = !n;
+    $("#add-packs").textContent = n ? `Add ${n}` : "Add";
+  };
+  $$(".pack").forEach((el) => {
+    const p = packs[el.dataset.pack];
+    const all = $("[data-all]", el);
+    if (all) all.onchange = () => { $$("[data-r]:not(:disabled)", el).forEach((c) => (c.checked = all.checked)); update(); };
+    $$("[data-r]", el).forEach((c) => (c.onchange = update));
+    $$("[data-peek]", el).forEach((b) => (b.onclick = () => peekRule(p.rules[b.dataset.peek])));
+  });
+  $("#add-packs").onclick = async (e) => {
+    const chosen = [];
+    $$(".pack").forEach((el) => $$("[data-r]:checked", el).forEach((c) => chosen.push(packs[el.dataset.pack].rules[c.dataset.r])));
+    const build = $("#build-now").checked;
+    e.target.disabled = true; e.target.innerHTML = `<span class="spinner"></span> ${build ? "Building…" : "Adding…"}`;
+    try {
+      const r = await api("POST", "/api/collections/bulk", { rules: chosen, build });
+      const bad = r.results.filter((x) => x.status === "error").length;
+      toast(`Added ${r.created} collection${r.created === 1 ? "" : "s"}${bad ? `, ${bad} had problems` : ""}`, !!bad);
+      location.hash = "#/";
+    } catch (err) { toast(err.message, true); update(); }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Kometa import
+// ---------------------------------------------------------------------------
+async function viewImport() {
+  app.innerHTML = `
+    <div class="page-head"><div><h1>Import from Kometa</h1>
+      <p class="muted" style="margin:0">Paste or drop your Kometa (or Plex Meta Manager) files: <code>config.yml</code> and any collection files. Nothing changes in Plex until you build.</p></div></div>
+    <div class="card stack">
+      <div class="drop" id="drop">Drop .yml files here, or <label style="color:var(--accent);cursor:pointer">choose files<input type="file" id="files" accept=".yml,.yaml,text/yaml" multiple hidden></label>
+        <div id="file-list" class="small" style="margin-top:6px"></div></div>
+      <textarea id="yaml" placeholder="…or paste YAML here, for example:
+
+collections:
+  80s Action:
+    plex_search:
+      all:
+        genre: Action
+        decade: 1980
+  Marvel Cinematic Universe:
+    tmdb_collection: 131292"></textarea>
+      <div class="row end"><button class="primary" id="analyze">Check what can be imported</button></div>
+    </div>
+    <div id="imp-result"></div>`;
+  let files = [];
+  const showFiles = () => ($("#file-list").textContent = files.map((f) => f.name).join(", "));
+  const addFiles = async (list) => { for (const f of list) files.push({ name: f.name, content: await f.text() }); showFiles(); };
+  $("#files").onchange = (e) => addFiles(e.target.files);
+  const drop = $("#drop");
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add("over"); };
+  drop.ondragleave = () => drop.classList.remove("over");
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove("over"); addFiles(e.dataTransfer.files); };
+  $("#analyze").onclick = async () => {
+    try {
+      const res = await api("POST", "/api/import/kometa", { files, text: $("#yaml").value });
+      renderImport(res);
+    } catch (e) { toast(e.message, true); }
+  };
+}
+
+function renderImport(res) {
+  const out = $("#imp-result");
+  const libs = res.plex_libraries;
+  const guessLib = () => {
+    const named = res.libraries.map((n) => libs.find((l) => l.title.toLowerCase() === n.toLowerCase())).find(Boolean);
+    return (named || libs.find((l) => l.key === S.lib) || libs[0])?.key;
+  };
+  const badge = { ready: '<span class="badge good">ready</span>', partial: '<span class="badge warn">partly</span>', unsupported: '<span class="badge bad">not yet</span>' };
+  const sm = res.summary;
+  out.innerHTML = `
+    ${res.errors.length ? `<div class="warnings">${res.errors.map(esc).join("<br>")}</div>` : ""}
+    <div class="card">
+      <div class="row"><h2 style="margin:0">Collections</h2><span class="badge good">${sm.ready} ready</span><span class="badge warn">${sm.partial} partly supported</span><span class="badge bad">${sm.unsupported} not supported yet</span></div>
+      ${res.collections.length ? `<label class="field" style="max-width:340px;margin-top:12px"><span>Put these collections in</span><select id="imp-lib">${libs.map((l) => `<option value="${l.key}" ${l.key === guessLib() ? "selected" : ""}>${esc(l.title)}</option>`).join("")}</select></label>` : `<p class="muted">No <code>collections:</code> found in what you gave me.</p>`}
+      <div style="margin-top:8px">${res.collections.map((c, i) => `<div class="imp-item">
+        <input type="checkbox" data-c="${i}" ${c.status === "unsupported" ? "disabled" : "checked"} style="margin-top:4px;width:17px;height:17px;accent-color:var(--accent)">
+        <div><b>${esc(c.name)}</b> ${badge[c.status]} <span class="small muted">${esc(c.file)}</span>
+          ${c.rule.sources.length ? `<div class="small muted">${c.rule.sources.map((s) => esc(sourceLabel(s))).join(" · ")}</div>` : ""}
+          ${c.notes.length ? `<ul>${c.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}</div>
+        ${c.status === "unsupported" ? "" : `<button class="ghost peek" data-peek="${i}">peek</button>`}</div>`).join("")}</div>
+    </div>
+    ${res.packs.length ? `<div class="card"><h2>Kometa defaults in your config</h2><p class="small muted">These become Shelfwise starter packs for the matching library.</p>
+      ${res.packs.map((p) => `<div class="row small" style="padding:4px 0"><code>default: ${esc(p.default)}</code> in ${esc(p.library)} →
+        ${p.pack && p.library_key ? `<span class="badge good">${p.count ?? 0} collections from the “${esc(p.pack)}” pack</span>` : p.pack ? '<span class="badge warn">no Plex library with that name</span>' : '<span class="badge bad">not supported yet</span>'}</div>`).join("")}
+      ${res.pack_rules.length ? `<label class="check" style="margin-top:10px"><input type="checkbox" id="imp-packs" checked> Include these ${res.pack_rules.length} collections</label>` : ""}</div>` : ""}
+    ${res.file_refs.length ? `<div class="card"><h3>Files your config points to</h3><p class="small muted">Add these files above to import their collections too:</p>
+      <ul class="small">${res.file_refs.map((f) => `<li>${esc(f.file)} <span class="muted">(${esc(f.library)})</span></li>`).join("")}</ul></div>` : ""}
+    <div class="bottom-bar"><span class="muted small">Imported collections arrive as drafts. Nothing is built until you preview and build each one.</span><span class="spacer"></span>
+      <button class="primary" id="do-import">Import selected</button></div>`;
+  const ruleFor = (c) => ({ ...c.rule, library: $("#imp-lib")?.value || guessLib(), draft: true });
+  $$("[data-peek]", out).forEach((b) => (b.onclick = () => peekRule(ruleFor(res.collections[b.dataset.peek]))));
+  $("#do-import").onclick = async (e) => {
+    const chosen = $$("[data-c]:checked", out).map((c) => ruleFor(res.collections[c.dataset.c]));
+    if ($("#imp-packs")?.checked) chosen.push(...res.pack_rules);
+    if (!chosen.length) { toast("Nothing selected", true); return; }
+    e.target.disabled = true;
+    try {
+      const r = await api("POST", "/api/collections/bulk", { rules: chosen, build: false });
+      toast(`Imported ${r.created} drafts${r.skipped.length ? ` (${r.skipped.length} skipped: already exist)` : ""}`);
+      if (chosen[0]) setLib(chosen[0].library);
+      location.hash = "#/";
+    } catch (err) { toast(err.message, true); e.target.disabled = false; }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// settings
+// ---------------------------------------------------------------------------
+async function viewSettings() {
+  const [settings, runs] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/runs")]);
+  const st = S.status;
+  app.innerHTML = `
+    <div class="page-head"><h1>Settings</h1></div>
+    <div class="card stack"><h3>Plex</h3>
+      <p>${st.connected ? `Connected to <b>${esc(st.server_name)}</b>${st.demo ? " (demo data)" : ` at <code>${esc(st.server_url)}</code>`}.` : `<span class="danger">${esc(st.error || "Not connected")}</span>`}</p>
+      <div class="row"><button id="reconnect">${st.demo ? "Connect a real server" : "Connect a different server"}</button><button class="ghost danger" id="disconnect">Disconnect</button></div>
+    </div>
+    <div class="card stack"><h3>List services</h3>
+      <label class="field"><span>TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a></span><input type="password" id="s-tmdb" value="${esc(settings.tmdb_key)}"></label>
+      <label class="field"><span>Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a></span><input type="password" id="s-trakt" value="${esc(settings.trakt_client_id)}"></label>
+      <div class="row end"><button class="primary" id="s-save">Save</button></div>
+    </div>
+    <div class="card"><h3>Recent builds</h3>
+      ${runs.length ? `<table class="runs">${runs.map((r) => `<tr><td class="muted" style="white-space:nowrap">${ago(r.started)}</td><td>${esc(r.name)}</td>
+        <td class="status-line ${r.status}">${esc(r.message)}</td></tr>`).join("")}</table>` : '<p class="muted">Nothing built yet.</p>'}
+    </div>
+    <p class="small muted">Shelfwise ${esc(st.version)} · collections it manages carry the “Shelfwise” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
+  $("#s-save").onclick = async () => {
+    await api("POST", "/api/settings", { tmdb_key: $("#s-tmdb").value, trakt_client_id: $("#s-trakt").value });
+    await refreshStatus(); toast("Saved"); viewSettings();
+  };
+  $("#reconnect").onclick = async () => { await api("POST", "/api/disconnect"); S.libs = []; S.options = {}; await refreshStatus(); location.hash = "#/setup"; };
+  $("#disconnect").onclick = async () => {
+    const ok = await confirmBox("Disconnect from Plex?", "Your collection rules stay saved. Collections already in Plex are left alone.", "Disconnect");
+    if (!ok) return;
+    await api("POST", "/api/disconnect"); S.libs = []; S.options = {}; await refreshStatus(); location.hash = "#/setup";
+  };
+}
+
+route();

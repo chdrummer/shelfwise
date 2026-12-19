@@ -1,0 +1,44 @@
+import time
+
+from app.media import Item, matches, sort_items
+from app.plex_backend import plex_filters
+
+
+def item(**kw):
+    base = dict(key="1", title="The Thing", year=1982, genres=["Horror", "Science Fiction"], studio="Universal",
+                content_rating="R", rating=8.1, added_at=time.time() - 5 * 86400, watched=False)
+    base.update(kw)
+    return Item(**base)
+
+
+def test_matches():
+    i = item()
+    assert matches(i, {"genres": ["horror"]})
+    assert matches(i, {"genres": ["Horror", "Comedy"]})
+    assert not matches(i, {"genres": ["Horror", "Comedy"], "genre_mode": "all"})
+    assert matches(i, {"decade": 1980}) and not matches(i, {"decade": 1990})
+    assert matches(i, {"year_min": 1980, "year_max": 1985})
+    assert matches(i, {"unwatched": True}) and not matches(i, {"watched": True})
+    assert matches(i, {"added_within_days": 7}) and not matches(i, {"added_within_days": 3})
+    assert matches(i, {"min_rating": 8}) and not matches(i, {"min_rating": 9})
+    assert matches(i, {"studio": "universal"}) and matches(i, {"content_rating": ["R"]})
+    assert matches(i, {"genres": [], "studio": ""})  # empty filters mean "no filter"
+
+
+def test_sort():
+    a, b = item(key="a", title="B", year=2000), item(key="b", title="A", year=1990)
+    assert [x.key for x in sort_items([a, b], "title")] == ["b", "a"]
+    assert [x.key for x in sort_items([a, b], "year_desc")] == ["a", "b"]
+    r1 = sort_items([item(key=str(n)) for n in range(20)], "random", seed="x")
+    r2 = sort_items([item(key=str(n)) for n in range(20)], "random", seed="x")
+    assert [x.key for x in r1] == [x.key for x in r2]
+
+
+def test_plex_filter_translation():
+    f = plex_filters({"genres": ["Action"], "decade": 1980, "unwatched": True, "added_within_days": 30,
+                      "min_rating": 7, "content_rating": ["PG", "PG-13"]})
+    assert f == {"and": [{"genre": ["Action"]}, {"decade": 1980}, {"contentRating": ["PG", "PG-13"]},
+                         {"unwatched": True}, {"addedAt>>": "30d"}, {"audienceRating>>=": 7.0}]}
+    assert plex_filters({}) == {}
+    f = plex_filters({"genres": ["A", "B"], "genre_mode": "all"})
+    assert f == {"and": [{"genre": "A"}, {"genre": "B"}]}

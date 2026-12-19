@@ -1,0 +1,111 @@
+# Shelfwise
+
+The easy way to build and manage Plex collections. No YAML required.
+
+- **Sign in with Plex.** Shelfwise finds your server and libraries on its own.
+- **Starter packs.** Decades, genres, studios, content ratings, "Recently Added", "Unwatched Gems", trending lists and more, built from what's actually in your library. Tick the ones you want and you're done.
+- **Preview before anything changes.** Every collection shows its posters, what's new (+) and what will be removed (−), plus titles on a list that you don't own yet.
+- **Kometa import.** Paste or drop your Kometa / Plex Meta Manager files. Each collection is marked *ready*, *partly supported* or *not supported yet*, with notes on what was skipped. Imports arrive as drafts, and nothing is built until you preview it.
+- **Keeps itself up to date.** Each collection rebuilds every 6 hours, daily, weekly or only when you click Build.
+- **Unraid-first.** One container, one port, one appdata folder, PUID/PGID 99/100 by default.
+
+![Editor with live preview](docs/editor.png)
+
+## Sources
+
+| Source | Needs | Examples |
+| --- | --- | --- |
+| Your library | nothing | genre, decade, year range, studio, actor, director, content rating, watched/unwatched, recently added, minimum rating |
+| TMDB | free API key | trending, popular, top rated, now playing, any list, any collection (franchise), keyword |
+| Trakt | free Client ID | trending, popular, most watched this week, anticipated, any public list |
+| MDBList | nothing | any public list link |
+| Hand-picked | nothing | search your library and pick titles |
+
+You can combine several sources in one collection (they're merged), then narrow the result with
+"only keep items that also match…" filters. For example: TMDB trending, but only unwatched titles.
+
+## Install on Unraid
+
+Until it's in Community Applications:
+
+1. Put this repo on GitHub. The included GitHub Action builds `ghcr.io/<you>/shelfwise` for amd64 and arm64 on every push to `main`.
+2. In `unraid/shelfwise.xml`, replace `YOUR_GITHUB_USER` with your GitHub username.
+3. On the Unraid server, copy the template to `/boot/config/plugins/dockerMan/templates-user/my-shelfwise.xml`.
+4. **Docker → Add Container → Template → Shelfwise → Apply.**
+5. Open the Web UI (port 8765) and click **Sign in with Plex**.
+
+To submit it to Community Applications later, follow the CA template repository guidelines. The template is already in the right format.
+
+## Install with Docker / Compose
+
+```yaml
+services:
+  shelfwise:
+    image: ghcr.io/YOUR_GITHUB_USER/shelfwise:latest
+    container_name: shelfwise
+    ports:
+      - "8765:8765"
+    volumes:
+      - /mnt/user/appdata/shelfwise:/config
+    environment:
+      - TZ=America/New_York
+      - PUID=99
+      - PGID=100
+      # - AUTH_PASSWORD=choose-one   # optional password for the UI
+    restart: unless-stopped
+```
+
+### Environment variables
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `PUID` / `PGID` | `99` / `100` | User and group the app runs as |
+| `TZ` | `Etc/UTC` | Time zone |
+| `AUTH_PASSWORD` | *(empty)* | Optional UI password (HTTP basic auth, any username) |
+| `DEMO` | `false` | Start on a pretend library so you can look around |
+| `PORT` | `8765` | Port inside the container |
+
+## How it treats your Plex server
+
+- Collections Shelfwise builds get the label **Shelfwise**, so you can always tell them apart.
+- *Keep in sync* adds and removes items to match the rule. *Only add* never removes anything.
+- Deleting a collection in Shelfwise asks whether to remove it from Plex too.
+- Your Plex token stays on the server (`/config/shelfwise.db`) and is never sent to the browser. Posters are loaded through Shelfwise.
+
+## Kometa import: what's supported
+
+| Kometa | Shelfwise |
+| --- | --- |
+| `plex_search`, `smart_filter`, `plex_all` (`all`/`any`; genre, year, decade, studio, network, actor, director, content_rating, unplayed, added, audience/critic rating, title) | library source |
+| `tmdb_collection`, `tmdb_list`, `tmdb_trending_*`, `tmdb_popular`, `tmdb_top_rated`, `tmdb_now_playing`, `tmdb_upcoming`, `tmdb_airing_today`, `tmdb_on_the_air`, `tmdb_discover` (keywords) | TMDB source |
+| `trakt_list`, `trakt_trending`, `trakt_popular`, `trakt_watched_weekly`, `trakt_anticipated` | Trakt source |
+| `mdblist_list` | MDBList source |
+| `filters`, `sync_mode`, `summary`, `sort_title`, `collection_order`, `visible_library/home/shared` | collection options |
+| `templates` with `<<variables>>` | expanded |
+| `config.yml` `- default: genre / decade / studio / network / content_rating_* / basic / tmdb / trakt` | matching starter pack |
+| `imdb_*`, `letterboxd_*`, `anidb_*`, `mal_*`, `tautulli_*`, posters, overlays, labels, Radarr/Sonarr options | listed as "not supported yet" |
+
+Shelfwise is happy to run alongside Kometa. If you keep using Kometa for overlays and metadata, just don't let both manage the same collection.
+
+## Development
+
+```bash
+pip install -r requirements-dev.txt
+CONFIG_DIR=./data DEMO=true uvicorn app.main:app --reload --port 8765
+pytest -q
+```
+
+The backend is FastAPI + python-plexapi + SQLite. The UI is plain HTML/CSS/JS in `app/static` (no build step).
+API docs: `http://localhost:8765/api/docs`.
+
+## Roadmap ideas
+
+- Collection posters (upload, or generate from the first few posters)
+- Seasonal schedules (show "Halloween" only in October) and pinning to Home
+- IMDb and Letterboxd lists
+- "Missing" titles to Radarr/Sonarr
+- Overlays
+
+## License
+
+MIT

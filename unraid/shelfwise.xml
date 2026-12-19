@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>Shelfwise</Name>
+  <Repository>ghcr.io/chdrummer/shelfwise:latest</Repository>
+  <Registry>https://github.com/chdrummer/shelfwise/pkgs/container/shelfwise</Registry>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/chdrummer/shelfwise/issues</Support>
+  <Project>https://github.com/chdrummer/shelfwise</Project>
+  <Overview>The easy way to build and manage Plex collections. Sign in with Plex, pick starter packs (decades, genres, studios, trending lists), preview exactly what goes in before anything changes, and import your existing Kometa config. Everything happens in the web UI: no YAML required.</Overview>
+  <Category>MediaApp:Video MediaServer:Video Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8765]/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/chdrummer/shelfwise/main/unraid/shelfwise.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/chdrummer/shelfwise/main/app/static/icon.png</Icon>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <Description>The easy way to build and manage Plex collections. Sign in with Plex, pick starter packs, preview before building, and import your Kometa config.</Description>
+  <Config Name="Web UI port" Target="8765" Default="8765" Mode="tcp" Description="Port for the Shelfwise web interface." Type="Port" Display="always" Required="true" Mask="false">8765</Config>
+  <Config Name="Config" Target="/config" Default="/mnt/user/appdata/shelfwise" Mode="rw" Description="Where Shelfwise keeps its settings and collection rules." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/shelfwise</Config>
+  <Config Name="UI password" Target="AUTH_PASSWORD" Default="" Mode="" Description="Optional. Set a password to protect the web UI (any username works). Leave empty for no password." Type="Variable" Display="always" Required="false" Mask="true"></Config>
+  <Config Name="TZ" Target="TZ" Default="America/New_York" Mode="" Description="Your time zone, used for scheduled rebuilds and logs." Type="Variable" Display="advanced" Required="false" Mask="false">America/New_York</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID the app runs as (Unraid default: 99 = nobody)." Type="Variable" Display="advanced" Required="false" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID the app runs as (Unraid default: 100 = users)." Type="Variable" Display="advanced" Required="false" Mask="false">100</Config>
+  <Config Name="Demo mode" Target="DEMO" Default="false" Mode="" Description="Set to true to try Shelfwise on a pretend library without connecting Plex." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
+</Container>

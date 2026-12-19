@@ -1,0 +1,243 @@
+"""Real Plex backend built on python-plexapi."""
+from __future__ import annotations
+
+import logging
+import urllib.parse
+from typing import Optional
+
+import requests
+from plexapi.exceptions import BadRequest, NotFound
+from plexapi.server import PlexServer
+
+from . import config
+from .backend import Backend
+from .media import Item, Library, clean_filters, matches
+
+log = logging.getLogger("shelfwise.plex")
+
+
+def _to_item(p) -> Item:
+    p._autoReload = False  # never trigger one request per item
+    ids = {}
+    for g in getattr(p, "guids", None) or []:
+        scheme, _, val = (g.id or "").partition("://")
+        if scheme and val:
+            ids[scheme] = val
+    added = getattr(p, "addedAt", None)
+    if p.type == "show":
+        leaf = getattr(p, "leafCount", 0) or 0
+        watched = leaf > 0 and (getattr(p, "viewedLeafCount", 0) or 0) >= leaf
+    else:
+        watched = bool(getattr(p, "viewCount", 0))
+    return Item(
+        key=str(p.ratingKey),
+        title=p.title,
+        year=getattr(p, "year", None),
+        type=p.type,
+        thumb=getattr(p, "thumb", None),
+        tmdb=ids.get("tmdb"),
+        imdb=ids.get("imdb"),
+        tvdb=ids.get("tvdb"),
+        genres=[t.tag for t in (getattr(p, "genres", None) or [])],
+        studio=getattr(p, "studio", None),
+        content_rating=getattr(p, "contentRating", None),
+        rating=getattr(p, "audienceRating", None) or getattr(p, "rating", None),
+        added_at=added.timestamp() if added else None,
+        watched=watched,
+        actors=[t.tag for t in (getattr(p, "roles", None) or [])],
+        directors=[t.tag for t in (getattr(p, "directors", None) or [])],
+    )
+
+
+def _as_list(v):
+    if isinstance(v, (list, tuple)):
+        return [x for x in v if str(x).strip()]
+    return [s.strip() for s in str(v).split(",") if s.strip()]
+
+
+def plex_filters(f: dict) -> dict:
+    """Translate Shelfwise filters into a python-plexapi advanced filter."""
+    f = clean_filters(f)
+    parts = []
+    if "genres" in f:
+        g = _as_list(f["genres"])
+        if f.get("genre_mode") == "all":
+            parts.extend({"genre": x} for x in g)
+        else:
+            parts.append({"genre": g})
+    if "year_min" in f:
+        parts.append({"year>>=": int(f["year_min"])})
+    if "year_max" in f:
+        parts.append({"year<<=": int(f["year_max"])})
+    if "decade" in f:
+        parts.append({"decade": int(f["decade"])})
+    for ours, theirs in (("studio", "studio"), ("actor", "actor"), ("director", "director"),
+                         ("content_rating", "contentRating")):
+        if ours in f:
+            parts.append({theirs: _as_list(f[ours])})
+    if f.get("unwatched"):
+        parts.append({"unwatched": True})
+    if f.get("watched"):
+        parts.append({"unwatched": False})
+    if "added_within_days" in f:
+        parts.append({"addedAt>>": f"{int(f['added_within_days'])}d"})
+    if "min_rating" in f:
+        parts.append({"audienceRating>>=": float(f["min_rating"])})
+    if f.get("title_contains"):
+        parts.append({"title": str(f["title_contains"])})
+    if not parts:
+        return {}
+    return {"and": parts}
+
+
+class PlexBackend(Backend):
+    name = "plex"
+
+    def __init__(self, url: str, token: str, timeout: int = 30):
+        super().__init__()
+        self.url = url.rstrip("/")
+        self.token = token
+        self.session = requests.Session()
+        self.server = PlexServer(self.url, token, session=self.session, timeout=timeout)
+
+    def server_name(self) -> str:
+        return self.server.friendlyName
+
+    def libraries(self) -> list[Library]:
+        return [Library(key=str(s.key), title=s.title, type=s.type)
+                for s in self.server.library.sections() if s.type in ("movie", "show")]
+
+    def _section(self, lib_key: str):
+        return self.server.library.sectionByID(int(lib_key))
+
+    def _fetch_all(self, lib_key: str) -> list[Item]:
+        sec = self._section(lib_key)
+        return [_to_item(p) for p in sec.search(libtype=sec.TYPE, includeGuids=True)]
+
+    def search(self, lib_key: str, filters: dict) -> list[Item]:
+        sec = self._section(lib_key)
+        adv = plex_filters(filters)
+        if not adv:
+            return self.all_items(lib_key)
+        try:
+            return [_to_item(p) for p in sec.search(libtype=sec.TYPE, filters=adv, includeGuids=True)]
+        except (BadRequest, NotFound) as e:
+            # e.g. an actor name Plex doesn't know: fall back to Python filtering.
+            log.warning("Plex search failed (%s); filtering locally", e)
+            return [i for i in self.all_items(lib_key) if matches(i, filters)]
+
+    def _fetch(self, keys: list[str]) -> list:
+        out = []
+        for i in range(0, len(keys), 100):  # keep URLs short
+            out.extend(self.server.fetchItems([int(k) for k in keys[i:i + 100]]))
+        return out
+
+    def _collection(self, lib_key: str, title: str):
+        sec = self._section(lib_key)
+        try:
+            return sec.collection(title)
+        except NotFound:
+            return None
+
+    def collection_keys(self, lib_key: str, title: str) -> Optional[list[str]]:
+        col = self._collection(lib_key, title)
+        if col is None:
+            return None
+        return [str(i.ratingKey) for i in col.items()]
+
+    def apply(self, lib_key: str, title: str, items: list[Item], rule: dict) -> dict:
+        sec = self._section(lib_key)
+        want = [str(i.key) for i in items]
+        col = self._collection(lib_key, title)
+        mode = rule.get("mode", "sync")
+        added = removed = 0
+
+        if col is None:
+            if not want:
+                return {"status": "empty", "message": "Nothing matched, so no collection was created."}
+            objs = self._fetch(want)
+            col = sec.createCollection(title, items=objs)
+            added = len(objs)
+            created = True
+        else:
+            created = False
+            have = [str(i.ratingKey) for i in col.items()]
+            have_set, want_set = set(have), set(want)
+            to_add = [k for k in want if k not in have_set]
+            to_remove = [k for k in have if k not in want_set] if mode == "sync" else []
+            if to_add:
+                col.addItems(self._fetch(to_add))
+                added = len(to_add)
+            if to_remove:
+                col.removeItems(self._fetch(to_remove))
+                removed = len(to_remove)
+
+        col.reload()
+        if rule.get("summary") and col.summary != rule["summary"]:
+            col.editSummary(rule["summary"])
+        if rule.get("sort_title") and col.titleSort != rule["sort_title"]:
+            col.editSortTitle(rule["sort_title"])
+        if config.MANAGED_LABEL not in [l.tag for l in col.labels]:
+            col.addLabel(config.MANAGED_LABEL)
+
+        if rule.get("sort"):
+            self._set_order(col, want)
+
+        vis = rule.get("visibility") or {}
+        if any(k in vis for k in ("library", "home", "shared")):
+            try:
+                hub = col.visibility()
+                hub.updateVisibility(recommended=vis.get("library"), home=vis.get("home"),
+                                     shared=vis.get("shared"))
+            except Exception as e:  # older servers
+                log.warning("Could not set visibility: %s", e)
+
+        verb = "Created" if created else "Updated"
+        return {"status": "ok",
+                "message": f"{verb}: {len(want)} items (+{added} / -{removed})",
+                "added": added, "removed": removed, "total": len(want)}
+
+    def _set_order(self, col, want: list[str]):
+        """Put the collection in the order Shelfwise chose (custom sort)."""
+        if len(want) > 300:
+            return  # one request per item: skip for very large collections
+        try:
+            if col.collectionSort != 2:
+                col.sortUpdate("custom")
+            current = [str(i.ratingKey) for i in col.items()]
+            if current[: len(want)] == want:
+                return
+            by_key = {str(i.ratingKey): i for i in col.items()}
+            prev = None
+            for k in want:
+                obj = by_key.get(k)
+                if obj is None:
+                    continue
+                col.moveItem(obj, after=prev)
+                prev = obj
+        except Exception as e:
+            log.warning("Could not reorder collection: %s", e)
+
+    def delete_collection(self, lib_key: str, title: str) -> bool:
+        col = self._collection(lib_key, title)
+        if col is None:
+            return False
+        col.delete()
+        return True
+
+    def image(self, path: str) -> tuple[bytes, str]:
+        q = urllib.parse.urlencode({"width": 300, "height": 450, "minSize": 1, "upscale": 1,
+                                    "url": path})
+        r = self.session.get(f"{self.url}/photo/:/transcode?{q}",
+                             headers={"X-Plex-Token": self.token}, timeout=15)
+        r.raise_for_status()
+        return r.content, r.headers.get("Content-Type", "image/jpeg")
+
+    def plex_collections(self, lib_key: str) -> list[dict]:
+        out = []
+        for c in self._section(lib_key).collections():
+            c._autoReload = False
+            labels = [l.tag for l in (getattr(c, "labels", None) or [])]
+            out.append({"title": c.title, "count": c.childCount, "smart": bool(c.smart),
+                        "managed": config.MANAGED_LABEL in labels})
+        return out

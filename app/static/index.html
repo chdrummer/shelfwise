@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#111317">
+<title>Shelfwise</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar" id="topbar" hidden>
+  <a class="brand" href="#/"><img src="/static/icon.svg" alt=""><span>Shelfwise</span></a>
+  <nav id="nav">
+    <a href="#/" data-route="home">Collections</a>
+    <a href="#/packs" data-route="packs">Starter packs</a>
+    <a href="#/import" data-route="import">Kometa import</a>
+    <a href="#/settings" data-route="settings">Settings</a>
+  </nav>
+  <span class="server" id="server-pill"></span>
+</header>
+<main id="app"><div class="loading">Loading…</div></main>
+<div id="modal" class="modal" hidden><div class="modal-card"><button class="modal-x" aria-label="Close">×</button><div id="modal-body"></div></div></div>
+<div id="toasts"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

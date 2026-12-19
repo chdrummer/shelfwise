@@ -1,0 +1,196 @@
+"""Collection rules: validation, resolving to library items, previewing and building."""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Optional
+
+from . import db
+from .backend import Backend
+from .media import SORTS, Item, clean_filters, matches, sort_items
+from .sources import external
+
+log = logging.getLogger("shelfwise.rules")
+
+SCHEDULES = {"manual": None, "6h": 6 * 3600, "daily": 86400, "weekly": 7 * 86400}
+SOURCE_TYPES = ("plex", "tmdb", "trakt", "mdblist", "items")
+
+_run_lock = threading.Lock()
+
+
+class RuleError(ValueError):
+    pass
+
+
+def normalize(rule: dict) -> dict:
+    """Validate a rule and fill defaults. Raises RuleError with a friendly message."""
+    r = dict(rule or {})
+    r["name"] = str(r.get("name") or "").strip()
+    if not r["name"]:
+        raise RuleError("Give the collection a name.")
+    if not r.get("library"):
+        raise RuleError("Pick a library.")
+    r["library"] = str(r["library"])
+    sources = r.get("sources") or []
+    if not sources:
+        raise RuleError("Add at least one source.")
+    clean = []
+    for s in sources:
+        s = dict(s)
+        if s.get("type") not in SOURCE_TYPES:
+            raise RuleError(f"Unknown source type: {s.get('type')}")
+        if s["type"] == "plex":
+            s["filters"] = clean_filters(s.get("filters"))
+        clean.append(s)
+    r["sources"] = clean
+    r["filters"] = clean_filters(r.get("filters"))
+    r["sort"] = r.get("sort") if r.get("sort") in SORTS else None
+    try:
+        r["limit"] = int(r["limit"]) if r.get("limit") not in (None, "", 0, "0") else None
+    except (TypeError, ValueError):
+        raise RuleError("Limit must be a number.")
+    r["mode"] = r.get("mode") if r.get("mode") in ("sync", "append") else "sync"
+    r["schedule"] = r.get("schedule") if r.get("schedule") in SCHEDULES else "daily"
+    r["enabled"] = bool(r.get("enabled", True))
+    r["summary"] = str(r.get("summary") or "").strip()
+    r["sort_title"] = str(r.get("sort_title") or "").strip()
+    vis = r.get("visibility") or {}
+    r["visibility"] = {k: bool(vis[k]) for k in ("library", "home", "shared") if k in vis}
+    r["draft"] = bool(r.get("draft", False))
+    return r
+
+
+@dataclass
+class Resolution:
+    items: list = field(default_factory=list)       # list[Item], final order
+    missing: list = field(default_factory=list)     # external entries not in the library
+    warnings: list = field(default_factory=list)
+    sources: list = field(default_factory=list)     # per-source summary
+
+
+def resolve(rule: dict, backend: Backend, settings: dict) -> Resolution:
+    rule = normalize(rule)
+    lib = backend.library(rule["library"])
+    if lib is None:
+        raise RuleError("That library no longer exists on your Plex server.")
+    res = Resolution()
+    seen: dict = {}
+    for s in rule["sources"]:
+        label = external.describe(s)
+        try:
+            if s["type"] == "plex":
+                found = backend.search(lib.key, s.get("filters", {}))
+                missing = []
+            elif s["type"] == "items":
+                all_by_key = {i.key: i for i in backend.all_items(lib.key)}
+                found = [all_by_key[k] for k in s.get("keys", []) if k in all_by_key]
+                missing = []
+            else:
+                if backend.demo:
+                    rows = backend.external_sample(lib.key, s)
+                else:
+                    rows = external.fetch(s, lib.type, settings)
+                idx = backend.id_index(lib.key)
+                found, missing = [], []
+                for row in rows:
+                    hit = None
+                    for scheme in ("tmdb", "imdb", "tvdb"):
+                        if row.get(scheme) and f"{scheme}:{row[scheme]}" in idx:
+                            hit = idx[f"{scheme}:{row[scheme]}"]
+                            break
+                    if hit:
+                        found.append(hit)
+                    else:
+                        missing.append(row)
+            res.sources.append({"label": label, "found": len(found), "missing": len(missing)})
+            for it in found:
+                seen.setdefault(it.key, it)
+            res.missing.extend(missing)
+        except external.SourceError as e:
+            res.warnings.append(f"{label}: {e}")
+            res.sources.append({"label": label, "found": 0, "missing": 0, "error": str(e)})
+        except Exception as e:  # network trouble etc.
+            log.exception("Source failed")
+            res.warnings.append(f"{label}: {e.__class__.__name__}: {e}")
+            res.sources.append({"label": label, "found": 0, "missing": 0, "error": str(e)})
+
+    items = list(seen.values())
+    if rule["filters"]:
+        items = [i for i in items if matches(i, rule["filters"])]
+    items = sort_items(items, rule["sort"], seed=rule["name"])
+    if rule["limit"]:
+        items = items[: rule["limit"]]
+    res.items = items
+    return res
+
+
+def preview(rule: dict, backend: Backend, settings: dict) -> dict:
+    rule = normalize(rule)
+    res = resolve(rule, backend, settings)
+    existing = backend.collection_keys(rule["library"], rule["name"])
+    want = [i.key for i in res.items]
+    if existing is None:
+        to_add, to_remove = want, []
+    else:
+        have = set(existing)
+        to_add = [k for k in want if k not in have]
+        to_remove = [k for k in existing if k not in set(want)] if rule["mode"] == "sync" else []
+    return {
+        "name": rule["name"],
+        "total": len(res.items),
+        "items": [i.card() for i in res.items],
+        "missing": res.missing[:200],
+        "missing_count": len(res.missing),
+        "warnings": res.warnings,
+        "sources": res.sources,
+        "exists": existing is not None,
+        "existing_count": len(existing) if existing is not None else 0,
+        "to_add": len(to_add),
+        "to_remove": len(to_remove),
+        "added_keys": to_add[:500],
+    }
+
+
+def settings_dict() -> dict:
+    return {"tmdb_key": db.get_setting("tmdb_key", ""),
+            "trakt_client_id": db.get_setting("trakt_client_id", "")}
+
+
+def run_collection(cid: int, backend: Backend) -> dict:
+    """Build/update one collection in Plex and record the result."""
+    with _run_lock:
+        row = db.get_collection(cid)
+        if row is None:
+            raise RuleError("Collection not found.")
+        try:
+            rule = normalize(row["rule"])
+            res = resolve(rule, backend, settings_dict())
+            if res.warnings and not res.items:
+                result = {"status": "error", "message": "; ".join(res.warnings)}
+            else:
+                result = backend.apply(rule["library"], rule["name"], res.items, rule)
+                if res.warnings:
+                    result["message"] += " (warnings: " + "; ".join(res.warnings) + ")"
+                if rule.get("draft"):
+                    rule["draft"] = False
+                    db.update_collection(cid, rule)
+        except Exception as e:
+            log.exception("Run failed")
+            result = {"status": "error", "message": f"{e.__class__.__name__}: {e}"}
+        db.record_run(cid, result["status"], result["message"])
+        return result
+
+
+def due_collections(now: Optional[float] = None) -> list[int]:
+    now = now or time.time()
+    out = []
+    for row in db.list_collections():
+        rule = row["rule"]
+        interval = SCHEDULES.get(rule.get("schedule", "daily"))
+        if not rule.get("enabled", True) or rule.get("draft") or interval is None:
+            continue
+        if row["last_run"] is None or now - row["last_run"] >= interval - 60:
+            out.append(row["id"])
+    return out

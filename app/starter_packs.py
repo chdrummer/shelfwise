@@ -1,0 +1,110 @@
+"""One-click starter packs built from what is actually in the library."""
+from __future__ import annotations
+
+from .backend import Backend
+
+MIN_ITEMS = 5
+
+
+def _rule(lib, name, sources, **kw) -> dict:
+    r = {"name": name, "library": lib.key, "sources": sources, "mode": "sync",
+         "schedule": "daily", "enabled": True}
+    r.update(kw)
+    return r
+
+
+def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
+    lib = backend.library(lib_key)
+    if lib is None:
+        return []
+    opts = backend.options(lib.key)
+    is_movie = lib.type == "movie"
+    noun = "Movies" if is_movie else "Shows"
+    out = []
+
+    out.append({
+        "id": "essentials", "title": "Essentials",
+        "description": "Recently added, unwatched gems, top rated and a daily random shuffle.",
+        "rules": [
+            _rule(lib, "Recently Added", [{"type": "plex", "filters": {"added_within_days": 30}}],
+                  sort="added_desc", limit=50),
+            _rule(lib, "Unwatched Gems", [{"type": "plex", "filters": {"unwatched": True, "min_rating": 7.5}}],
+                  sort="rating_desc", limit=50),
+            _rule(lib, f"Top Rated {noun}", [{"type": "plex", "filters": {"min_rating": 8}}],
+                  sort="rating_desc", limit=50),
+            _rule(lib, "Random Picks", [{"type": "plex", "filters": {"unwatched": True}}],
+                  sort="random", limit=25),
+        ],
+    })
+
+    decades = [d for d in opts["decades"] if d["count"] >= MIN_ITEMS]
+    out.append({
+        "id": "decades", "title": "Decades",
+        "description": "One collection per decade, like “1980s” and “1990s”.",
+        "rules": [_rule(lib, f"{d['name']}s", [{"type": "plex", "filters": {"decade": d["name"]}}],
+                        sort="year_asc", sort_title=f"!decade {d['name']}")
+                  for d in decades],
+    })
+
+    genres = [g for g in opts["genres"] if g["count"] >= MIN_ITEMS][:14]
+    out.append({
+        "id": "genres", "title": "Genres",
+        "description": "Your most common genres, each as its own collection.",
+        "rules": [_rule(lib, f"{g['name']} {noun}" if is_movie else g["name"],
+                        [{"type": "plex", "filters": {"genres": [g["name"]]}}], sort="rating_desc")
+                  for g in genres],
+    })
+
+    studios = [s for s in opts["studios"] if s["count"] >= MIN_ITEMS][:12]
+    out.append({
+        "id": "studios", "title": "Studios" if is_movie else "Networks & studios",
+        "description": "The studios that show up most in your library.",
+        "rules": [_rule(lib, s["name"], [{"type": "plex", "filters": {"studio": s["name"]}}],
+                        sort="year_desc")
+                  for s in studios],
+    })
+
+    ratings = [c for c in opts["content_ratings"] if c["count"] >= MIN_ITEMS]
+    out.append({
+        "id": "content_ratings", "title": "Content ratings",
+        "description": "Group by rating (G, PG, PG-13…), handy for family profiles.",
+        "rules": [_rule(lib, f"Rated {c['name']}", [{"type": "plex", "filters": {"content_rating": [c["name"]]}}],
+                        sort="title")
+                  for c in ratings],
+    })
+
+    has_tmdb = backend.demo or bool(settings.get("tmdb_key"))
+    out.append({
+        "id": "tmdb", "title": "What's hot (TMDB)",
+        "description": "Trending, popular and all-time top rated, matched to what you own.",
+        "needs": None if has_tmdb else "Add a TMDB API key in Settings to use this pack.",
+        "rules": [
+            _rule(lib, "Trending Now", [{"type": "tmdb", "list": "trending_week", "limit": 100}],
+                  sort="source", schedule="daily"),
+            _rule(lib, f"Popular {noun}", [{"type": "tmdb", "list": "popular", "limit": 100}],
+                  sort="source"),
+            _rule(lib, "All-Time Greats", [{"type": "tmdb", "list": "top_rated", "limit": 250}],
+                  sort="source", schedule="weekly"),
+        ],
+    })
+
+    has_trakt = backend.demo or bool(settings.get("trakt_client_id"))
+    out.append({
+        "id": "trakt", "title": "Trakt charts",
+        "description": "What Trakt users are watching right now.",
+        "needs": None if has_trakt else "Add a Trakt Client ID in Settings to use this pack.",
+        "rules": [
+            _rule(lib, "Trakt Trending", [{"type": "trakt", "chart": "trending", "limit": 100}], sort="source"),
+            _rule(lib, "Most Watched This Week", [{"type": "trakt", "chart": "watched/weekly", "limit": 100}],
+                  sort="source"),
+        ],
+    })
+    return [p for p in out if p["rules"]]
+
+
+# Kometa "default" collection files that map onto a starter pack.
+KOMETA_DEFAULTS = {
+    "genre": "genres", "decade": "decades", "studio": "studios", "network": "studios",
+    "content_rating_us": "content_ratings", "content_rating_uk": "content_ratings",
+    "content_rating_mal": "content_ratings", "basic": "essentials", "tmdb": "tmdb", "trakt": "trakt",
+}
