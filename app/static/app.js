@@ -62,6 +62,30 @@ function confirmBox(title, text, okLabel = "Confirm", extraHtml = "") {
   });
 }
 
+// Key field with a Test button (TMDB / Trakt).
+function keyField(id, service, label, value = "", placeholder = "") {
+  return `<div class="field"><span class="small muted" style="display:block;margin-bottom:4px">${label}</span>
+    <div class="key-row"><input type="password" id="${id}" value="${esc(value)}" placeholder="${esc(placeholder)}" autocomplete="off">
+      <button type="button" data-test="${service}" data-for="${id}">Test</button></div>
+    <div class="test-result small" id="${id}-result"></div></div>`;
+}
+function wireKeyTests(root = document) {
+  $$("[data-test]", root).forEach((b) => (b.onclick = async () => {
+    const out = $(`#${b.dataset.for}-result`);
+    b.disabled = true; out.className = "test-result small muted"; out.innerHTML = '<span class="spinner small-spin"></span> Testing…';
+    try {
+      const r = await api("POST", "/api/settings/test", { service: b.dataset.test, key: $(`#${b.dataset.for}`).value });
+      out.className = "test-result small " + (r.ok ? "ok" : "bad");
+      out.textContent = (r.ok ? "✓ " : "✗ ") + r.message;
+    } catch (e) { out.className = "test-result small bad"; out.textContent = "✗ " + e.message; }
+    b.disabled = false;
+  }));
+  $$("[data-for]", root).forEach((b) => {
+    const inp = $(`#${b.dataset.for}`);
+    if (inp) inp.addEventListener("input", () => { const o = $(`#${b.dataset.for}-result`); o.textContent = ""; o.className = "test-result small"; });
+  });
+}
+
 function sourceLabel(s) {
   const m = S.meta || {};
   if (s.type === "plex") {
@@ -176,11 +200,12 @@ function viewSetup(params) {
       <h1>Optional extras</h1>
       <p class="lead">Free API keys unlock trending and popular lists. You can skip this and add them later in Settings.</p>
       <div class="card stack">
-        <label class="field"><span>TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a></span><input type="password" id="x-tmdb" placeholder="Paste your TMDB key"></label>
-        <label class="field"><span>Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a> (any name, redirect urn:ietf:wg:oauth:2.0:oob)</span><input type="password" id="x-trakt" placeholder="Paste your Trakt Client ID"></label>
+        ${keyField("x-tmdb", "tmdb", 'TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a>', "", "Paste your TMDB key")}
+        ${keyField("x-trakt", "trakt", 'Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a> (any name, redirect urn:ietf:wg:oauth:2.0:oob)', "", "Paste your Trakt Client ID")}
         <p class="small muted">MDBList public lists work without a key.</p>
         <div class="row end"><button class="ghost" id="x-skip">Skip for now</button><button class="primary" id="x-save">Save and continue</button></div>
       </div></div>`;
+    wireKeyTests(app);
     $("#x-skip").onclick = () => (location.hash = "#/setup?step=done");
     $("#x-save").onclick = async () => {
       await api("POST", "/api/settings", { tmdb_key: $("#x-tmdb").value, trakt_client_id: $("#x-trakt").value });
@@ -941,8 +966,9 @@ async function viewSettings() {
       <div class="row"><button id="reconnect">${st.demo ? "Connect a real server" : "Connect a different server"}</button><button class="ghost danger" id="disconnect">Disconnect</button></div>
     </div>
     <div class="card stack"><h3>List services</h3>
-      <label class="field"><span>TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a></span><input type="password" id="s-tmdb" value="${esc(settings.tmdb_key)}"></label>
-      <label class="field"><span>Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a></span><input type="password" id="s-trakt" value="${esc(settings.trakt_client_id)}"></label>
+      ${keyField("s-tmdb", "tmdb", 'TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a>', settings.tmdb_key, "Not set")}
+      ${keyField("s-trakt", "trakt", 'Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a>', settings.trakt_client_id, "Not set")}
+      <p class="small muted" style="margin:0">Test checks the key as typed, so you can try it before saving.</p>
       <div class="row end"><button class="primary" id="s-save">Save</button></div>
     </div>
     <div class="card"><h3>Recent builds</h3>
@@ -950,6 +976,7 @@ async function viewSettings() {
         <td class="status-line ${r.status}">${esc(r.message)}</td></tr>`).join("")}</table>` : '<p class="muted">Nothing built yet.</p>'}
     </div>
     <p class="small muted">Shelfwise ${esc(st.version)} · collections it manages carry the “Shelfwise” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
+  wireKeyTests(app);
   $("#s-save").onclick = async () => {
     await api("POST", "/api/settings", { tmdb_key: $("#s-tmdb").value, trakt_client_id: $("#s-trakt").value });
     await refreshStatus(); toast("Saved"); viewSettings();

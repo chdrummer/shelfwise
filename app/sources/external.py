@@ -176,6 +176,41 @@ def trakt(source: dict, media: str, client_id: str) -> list[dict]:
     return out[:limit]
 
 
+# ---- connection tests -------------------------------------------------------
+
+def test_service(service: str, key: str) -> str:
+    """Make one small real request. Returns a friendly success message or raises SourceError."""
+    key = (key or "").strip()
+    if not key:
+        raise SourceError("Paste a key first.")
+    try:
+        if service == "tmdb":
+            with _tmdb_client(key) as c:
+                r = c.get("/trending/movie/day")
+            if r.status_code == 401:
+                raise SourceError("TMDB says this key isn't valid. Copy the “API Key” or “API Read Access Token” from your TMDB settings.")
+            r.raise_for_status()
+            top = (r.json().get("results") or [{}])[0]
+            return f"TMDB is working. Trending today: {top.get('title', 'something')}."
+        if service == "trakt":
+            r = httpx.get("https://api.trakt.tv/movies/trending", params={"limit": 1}, timeout=TIMEOUT,
+                          headers={**UA, "trakt-api-version": "2", "trakt-api-key": key})
+            if r.status_code in (401, 403):
+                raise SourceError("Trakt says this Client ID isn't valid. Use the Client ID (not the Client Secret) from your Trakt app.")
+            r.raise_for_status()
+            row = (r.json() or [{}])[0]
+            title = (row.get("movie") or {}).get("title", "something")
+            return f"Trakt is working. Trending now: {title} ({row.get('watchers', 0)} watching)."
+    except SourceError:
+        raise
+    except httpx.HTTPStatusError as e:
+        raise SourceError(f"{service.upper() if service == 'tmdb' else 'Trakt'} answered with an error ({e.response.status_code}). Try again in a minute.")
+    except httpx.HTTPError as e:
+        name = "TMDB" if service == "tmdb" else "Trakt"
+        raise SourceError(f"Couldn't reach {name} from the container ({e.__class__.__name__}). Check the server's internet/DNS.")
+    raise SourceError("Unknown service.")
+
+
 def fetch(source: dict, media: str, settings: dict) -> list[dict]:
     t = source.get("type")
     if t == "tmdb":

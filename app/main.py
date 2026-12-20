@@ -254,6 +254,23 @@ def save_settings(body: dict = Body(...)):
     return get_settings()
 
 
+@app.post("/api/settings/test")
+def test_settings(body: dict = Body(...)):
+    """Check a TMDB key or Trakt Client ID. Uses the typed value, or the saved one if unchanged."""
+    from .sources import external
+    service = body.get("service")
+    if service not in ("tmdb", "trakt"):
+        raise HTTPException(400, "Unknown service.")
+    setting = "tmdb_key" if service == "tmdb" else "trakt_client_id"
+    key = str(body.get("key") or "").strip()
+    if not key or "…" in key:
+        key = db.get_setting(setting, "")
+    try:
+        return {"ok": True, "message": external.test_service(service, key)}
+    except external.SourceError as e:
+        return {"ok": False, "message": str(e)}
+
+
 # ---------------------------------------------------------------------------
 # Libraries
 # ---------------------------------------------------------------------------
