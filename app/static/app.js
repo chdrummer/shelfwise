@@ -271,6 +271,7 @@ async function viewHome() {
   app.innerHTML = `
     <div class="page-head"><div><h1>Collections</h1><p class="muted" style="margin:0">${live.length} managed in ${esc(libName)}${drafts.length ? ` · ${drafts.length} drafts` : ""}</p></div>
       <span class="spacer"></span>
+      ${mine.length ? '<button id="posters-all">Posters</button>' : ""}
       ${mine.length > 1 ? '<a class="btn" href="#/arrange">Arrange</a>' : ""}
       ${live.length ? '<button id="run-all">Build all</button>' : ""}
       <a class="btn primary" href="#/edit/new">+ New collection</a></div>
@@ -282,6 +283,7 @@ async function viewHome() {
        <div class="col-list" style="margin-bottom:28px">${drafts.map(card).join("")}</div>` : ""}
     ${live.length ? `${drafts.length ? '<div class="section-title"><h2>Live</h2></div>' : ""}<div class="col-list">${live.map(card).join("")}</div>` : ""}`;
   wireLibTabs(viewHome);
+  if ($("#posters-all")) $("#posters-all").onclick = postersModal;
   if ($("#run-all")) $("#run-all").onclick = async (e) => {
     e.target.disabled = true; e.target.innerHTML = '<span class="spinner"></span> Building…';
     try { const r = await api("POST", "/api/run-all"); const bad = r.filter((x) => x.status === "error").length;
@@ -394,6 +396,110 @@ async function peekRule(rule) {
 }
 
 // ---------------------------------------------------------------------------
+// posters
+// ---------------------------------------------------------------------------
+let posterSeq = 0;
+async function loadPosterPreview(imgEl, warnEl, rule) {
+  const n = ++posterSeq;
+  imgEl.classList.add("busy");
+  try {
+    const res = await fetch("/api/poster/preview", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...rule, name: rule.name || "Untitled" }) });
+    if (n !== posterSeq) return;
+    if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.detail || "Preview failed"); }
+    const url = URL.createObjectURL(await res.blob());
+    if (imgEl.dataset.url) URL.revokeObjectURL(imgEl.dataset.url);
+    imgEl.dataset.url = url; imgEl.src = url;
+    warnEl.textContent = res.headers.get("X-Poster-Warning") || "";
+  } catch (e) { if (n === posterSeq) warnEl.textContent = e.message; }
+  if (n === posterSeq) imgEl.classList.remove("busy");
+}
+
+/* Poster options + live preview. `p` is the poster dict to edit; getRule() gives the rule to preview. */
+function posterEditor(box, ruleOrHolder, getRule, { allowUpload = true, allowText = true } = {}) {
+  const p = ruleOrHolder.poster;
+  const m = S.meta;
+  const styles = Object.entries(m.poster_styles).filter(([k]) => allowUpload || !["upload", "tmdb"].includes(k));
+  box.innerHTML = `
+    <div class="poster-ed">
+      <div class="stack">
+        <div class="style-pick">${styles.map(([k, v]) => `<button type="button" class="chip ${p.style === k ? "on" : ""}" data-style="${k}">${esc(v)}</button>`).join("")}</div>
+        <div class="poster-opts stack">
+          <div><span class="small muted">Color</span><div class="swatches">${Object.entries(m.poster_palette).map(([k, v]) =>
+            `<button type="button" class="swatch ${(p.color || "auto") === k ? "on" : ""}" data-color="${k}" title="${k}" style="${v ? `background:${v}` : ""}">${v ? "" : "Auto"}</button>`).join("")}
+            <label class="swatch custom ${p.color && p.color.startsWith("#") ? "on" : ""}" title="Pick any color"><input type="color" value="${p.color && p.color.startsWith("#") ? p.color : "#f2a93b"}">+</label></div></div>
+          <div><span class="small muted">Lettering</span><div class="chips">${Object.entries(m.poster_fonts).map(([k, v]) =>
+            `<button type="button" class="chip font-${k} ${(p.font || "bold") === k ? "on" : ""}" data-font="${k}">${esc(v)}</button>`).join("")}</div></div>
+          <div class="grid2">
+            ${allowText ? `<label class="field"><span>Text on poster</span><input type="text" data-p="text" value="${esc(p.text || "")}" placeholder="Same as the name"></label>` : ""}
+            <label class="field"><span>Small line under it</span><input type="text" data-p="subtitle" value="${esc(p.subtitle || "")}" placeholder="Optional"></label>
+          </div>
+          <div class="upload-row ${p.style === "upload" ? "" : "hidden"}"><label class="btn">Choose image…<input type="file" accept="image/*" hidden data-upload></label>
+            <span class="small muted" data-upname>${p.upload_id ? "Image uploaded" : "JPG or PNG, any size"}</span></div>
+          <label class="check small ${["upload", "tmdb"].includes(p.style) ? "" : "hidden"}" data-showtitle><input type="checkbox" ${p.show_title ? "checked" : ""}> Put the title on the image</label>
+        </div>
+        <p class="small muted none-note ${p.style === "none" ? "" : "hidden"}">Plex keeps whatever poster it has now.</p>
+      </div>
+      <div class="poster-frame ${p.style === "none" ? "hidden" : ""}"><img alt="Poster preview"><div class="small muted poster-warn"></div></div>
+    </div>`;
+  const img = $(".poster-frame img", box), warn = $(".poster-warn", box);
+  const refresh = debounce(() => { if (p.style !== "none") loadPosterPreview(img, warn, getRule()); }, 450);
+  const sync = () => {
+    $$("[data-style]", box).forEach((b) => b.classList.toggle("on", b.dataset.style === p.style));
+    $(".poster-opts", box).classList.toggle("hidden", p.style === "none");
+    $(".poster-frame", box).classList.toggle("hidden", p.style === "none");
+    $(".none-note", box).classList.toggle("hidden", p.style !== "none");
+    $(".upload-row", box).classList.toggle("hidden", p.style !== "upload");
+    $("[data-showtitle]", box).classList.toggle("hidden", !["upload", "tmdb"].includes(p.style));
+    refresh();
+  };
+  box.addEventListener("click", (e) => {
+    const s = e.target.closest("[data-style]"), c = e.target.closest("[data-color]"), f = e.target.closest("[data-font]");
+    if (s) { p.style = s.dataset.style; sync(); }
+    if (c) { p.color = c.dataset.color; $$(".swatch", box).forEach((x) => x.classList.toggle("on", x === c)); refresh(); }
+    if (f) { p.font = f.dataset.font; $$("[data-font]", box).forEach((x) => x.classList.toggle("on", x === f)); refresh(); }
+  });
+  $("input[type=color]", box).addEventListener("input", (e) => {
+    p.color = e.target.value; $$(".swatch", box).forEach((x) => x.classList.toggle("on", x.classList.contains("custom"))); refresh();
+  });
+  $$("[data-p]", box).forEach((i) => i.addEventListener("input", () => { p[i.dataset.p] = i.value; refresh(); }));
+  $("[data-showtitle] input", box).onchange = (e) => { p.show_title = e.target.checked; refresh(); };
+  const up = $("[data-upload]", box);
+  if (up) up.onchange = async () => {
+    const file = up.files[0]; if (!file) return;
+    $("[data-upname]", box).textContent = "Uploading…";
+    const data = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(file); });
+    try { const r = await api("POST", "/api/poster/upload", { data }); p.upload_id = r.id; $("[data-upname]", box).textContent = file.name; refresh(); }
+    catch (e) { $("[data-upname]", box).textContent = e.message; }
+  };
+  if (p.style !== "none") refresh();
+  return refresh;
+}
+
+async function postersModal() {
+  const mine = S.collections.filter((c) => c.rule.library === S.lib).sort(byPlexOrder);
+  const sample = clone((mine.find((c) => !c.rule.draft) || mine[0]).rule);
+  const holder = { poster: { style: "mosaic", color: "auto", font: "bold" } };
+  const built = mine.filter((c) => !c.rule.draft).length;
+  modal(`<h2>Posters for every collection</h2>
+    <p class="muted small">Gives all ${mine.length} collections in ${esc(S.libs.find((l) => l.key === S.lib)?.title || "")} the same look. Each poster uses its own collection's name and contents. Preview shown for “${esc(sample.name)}”.</p>
+    <div id="pm-ui"></div>
+    <div class="row end" style="margin-top:16px"><button id="pm-cancel">Cancel</button><button class="primary" id="pm-go">Apply to ${mine.length} collections</button></div>`, (el) => {
+    posterEditor($("#pm-ui", el), holder, () => ({ ...sample, poster: holder.poster }), { allowUpload: false, allowText: false });
+    $("#pm-cancel", el).onclick = closeModal;
+    $("#pm-go", el).onclick = async (e) => {
+      e.target.disabled = true; e.target.innerHTML = `<span class="spinner"></span> Making ${built} posters…`;
+      try {
+        const r = await api("POST", "/api/posters/apply", { library: S.lib, poster: holder.poster });
+        closeModal();
+        toast(`Updated ${r.updated} poster${r.updated === 1 ? "" : "s"}${r.failed.length ? `, ${r.failed.length} failed` : ""}. Drafts get theirs when built.`, !!r.failed.length);
+        viewHome();
+      } catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = "Apply"; }
+    };
+  });
+}
+
+// ---------------------------------------------------------------------------
 // editor
 // ---------------------------------------------------------------------------
 const NEW_SOURCES = {
@@ -408,11 +514,12 @@ async function viewEditor(id, params) {
   let row = null, rule;
   if (id === "new") {
     rule = { name: "", library: params.get("lib") || S.lib, sources: [NEW_SOURCES.plex.make()], filters: {}, sort: "title",
-      limit: null, mode: "sync", schedule: "daily", enabled: true, summary: "", sort_title: "", visibility: {} };
+      limit: null, mode: "sync", schedule: "daily", enabled: true, summary: "", sort_title: "", visibility: {}, poster: { style: "none" } };
   } else {
     row = await api("GET", `/api/collections/${id}`);
     rule = clone(row.rule);
     rule.filters = rule.filters || {}; rule.visibility = rule.visibility || {};
+    rule.poster = rule.poster || { style: "none" };
   }
   const original = row ? clone(row.rule) : null;
   let opts = await libOptions(rule.library);
@@ -446,6 +553,7 @@ async function viewEditor(id, params) {
               <label class="check"><input type="checkbox" data-vis="${k}" ${rule.visibility[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
             <p class="small muted" style="margin-top:4px">Leave all unticked to keep Plex's current setting.</p></div>
         </div>
+        <div class="card" id="poster-card"><h3>Poster</h3><div id="poster-ui"></div></div>
         <div class="card stack"><h3>Keep it updated</h3>
           <div class="grid2"><label class="field"><span>Rebuild</span><select id="f-sched">${Object.entries(m.schedules).map(([k, v]) => `<option value="${k}" ${rule.schedule === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
           <label class="check" style="align-self:end;padding-bottom:9px"><input type="checkbox" id="f-enabled" ${rule.enabled ? "checked" : ""}> Enabled</label></div>
@@ -481,7 +589,8 @@ async function viewEditor(id, params) {
     if ($("#f-name").value.trim() === "") rule.name = "";
   }
   const autoPreview = debounce(() => { if ($("#auto")?.checked) runPreview(); }, 700);
-  const changed = () => autoPreview();
+  let posterChanged = () => {};
+  const changed = () => { autoPreview(); if (["mosaic", "spotlight"].includes(rule.poster.style)) posterChanged(); };
 
   function renderSources() {
     const box = $("#sources");
@@ -574,6 +683,7 @@ async function viewEditor(id, params) {
     if ($$("[data-vis]").some((x) => x.checked)) $$("[data-vis]").forEach((x) => (rule.visibility[x.dataset.vis] = x.checked));
   }));
   $("#pv-btn").onclick = runPreview;
+  posterChanged = posterEditor($("#poster-ui"), rule, () => rule);
   $("#jump-pv").onclick = () => $(".preview-pane").scrollIntoView({ behavior: "smooth" });
 
   async function save(build) {
@@ -700,6 +810,8 @@ async function viewPacks() {
           ${p.needs ? "" : `<button class="ghost peek" data-peek="${ri}">peek</button>`}</div>`;
       }).join("")}</div></div>`).join("")}
     <div class="bottom-bar"><span id="sel-count" class="muted">Nothing selected</span><span class="spacer"></span>
+      <label class="field" style="display:flex;align-items:center;gap:8px;margin:0"><span style="margin:0">Posters</span>
+        <select id="pack-poster" style="width:auto"><option value="none">Leave as is</option><option value="mosaic" selected>Mosaic</option><option value="spotlight">Spotlight</option><option value="title">Title card</option></select></label>
       <label class="check"><input type="checkbox" id="build-now" checked> Build them in Plex now</label>
       <button class="primary" id="add-packs" disabled>Add</button></div>`;
   wireLibTabs(viewPacks);
@@ -720,6 +832,8 @@ async function viewPacks() {
     const chosen = [];
     $$(".pack").forEach((el) => $$("[data-r]:checked", el).forEach((c) => chosen.push(packs[el.dataset.pack].rules[c.dataset.r])));
     const build = $("#build-now").checked;
+    const ps = $("#pack-poster").value;
+    chosen.forEach((r) => (r.poster = { style: ps, color: "auto", font: "bold" }));
     e.target.disabled = true; e.target.innerHTML = `<span class="spinner"></span> ${build ? "Building…" : "Adding…"}`;
     try {
       const r = await api("POST", "/api/collections/bulk", { rules: chosen, build });

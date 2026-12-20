@@ -14,7 +14,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, kometa_import, plex_auth, rules, starter_packs
+from . import config, db, kometa_import, plex_auth, poster_service, posters, rules, starter_packs
 from .backend import Backend
 from .demo_backend import DemoBackend
 from .media import FILTER_KEYS, SORTS
@@ -147,6 +147,9 @@ def meta():
             "keyword": "Movies with a TMDB keyword"},
         "trakt_charts": TRAKT_CHARTS,
         "filter_keys": FILTER_KEYS,
+        "poster_styles": posters.STYLES,
+        "poster_fonts": {k: v[2] for k, v in posters.FONTS.items()},
+        "poster_palette": posters.PALETTE,
     }
 
 
@@ -373,6 +376,7 @@ def delete_collection(cid: int, remove_from_plex: bool = False):
     if remove_from_plex:
         removed = backend().delete_collection(row["rule"]["library"], row["rule"]["name"])
     db.delete_collection(cid)
+    poster_service.forget(cid)
     return {"ok": True, "removed_from_plex": removed}
 
 
@@ -423,6 +427,60 @@ def run_all():
 @app.post("/api/preview")
 def preview(body: dict = Body(...)):
     return rules.preview(body.get("rule", body), backend(), rules.settings_dict())
+
+
+@app.post("/api/poster/preview")
+def poster_preview(body: dict = Body(...)):
+    rule = rules.normalize(body.get("rule", body))
+    if rule["poster"]["style"] == "none":
+        raise HTTPException(400, "Pick a poster style first.")
+    data, warnings = poster_service.render(rule, backend(), rules.settings_dict())
+    headers = {"Cache-Control": "no-store"}
+    if warnings:
+        headers["X-Poster-Warning"] = " ".join(warnings).encode("ascii", "replace").decode()
+    return Response(data, media_type="image/jpeg", headers=headers)
+
+
+@app.post("/api/poster/upload")
+def poster_upload(body: dict = Body(...)):
+    try:
+        return {"id": poster_service.save_upload(body.get("data", ""))}
+    except poster_service.PosterError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/posters/apply")
+def posters_apply(body: dict = Body(...)):
+    """Give every built collection in a library the same poster style, and upload now."""
+    lib = str(body.get("library") or "")
+    style = dict(body.get("poster") or {})
+    if style.get("style") not in posters.STYLES:
+        raise HTTPException(400, "Pick a poster style.")
+    style.pop("text", None)
+    style.pop("upload_id", None)
+    b = backend()
+    settings = rules.settings_dict()
+    done, skipped, failed = 0, 0, []
+    for row in db.list_collections():
+        rule = row["rule"]
+        if rule["library"] != lib:
+            continue
+        keep = {k: v for k, v in (rule.get("poster") or {}).items() if k in ("text",)}
+        rule["poster"] = {**style, **keep}
+        db.update_collection(row["id"], rule)
+        if rule.get("draft") or style["style"] == "none":
+            skipped += 1
+            continue
+        try:
+            note = poster_service.apply(row["id"], rules.normalize(rule), b, settings, force=True)
+            if note:
+                done += 1
+            else:
+                skipped += 1
+        except Exception as e:
+            log.warning("Poster for %s failed: %s", rule["name"], e)
+            failed.append(rule["name"])
+    return {"updated": done, "skipped": skipped, "failed": failed}
 
 
 @app.get("/api/runs")

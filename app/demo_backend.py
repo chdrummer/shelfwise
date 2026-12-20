@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import hashlib
-import html
 import random
 import time
 from typing import Optional
@@ -65,6 +64,7 @@ class DemoBackend(Backend):
         self._items = {"1": _make("movie", 220, 7), "2": _make("show", 60, 11)}
         self._collections: dict = {}  # (lib, title) -> list of keys
         self._sort_titles: dict = {}
+        self._posters: dict = {}
 
     def server_name(self) -> str:
         return "Demo Server"
@@ -104,31 +104,53 @@ class DemoBackend(Backend):
         self._sort_titles[(str(lib_key), title)] = sort_title
         return True
 
+    def upload_poster(self, lib_key, title, data):
+        if (str(lib_key), title) not in self._collections:
+            return False
+        self._posters[(str(lib_key), title)] = data
+        return True
+
     def delete_collection(self, lib_key, title):
         return self._collections.pop((str(lib_key), title), None) is not None
 
-    def image(self, path):
+    def image(self, path, width: int = 300):
+        """Pretend posters, drawn with Pillow so poster generation works in demo mode."""
+        import colorsys
+        import io as _io
+
+        from PIL import Image, ImageDraw
+
+        from . import posters
+
         key = path.rsplit("/", 1)[-1]
         item = next((i for lst in self._items.values() for i in lst if i.key == key), None)
         title = item.title if item else "Poster"
-        hue = int(hashlib.md5(title.encode()).hexdigest()[:2], 16) * 360 // 256
-        words = title.split()
-        lines = "".join(
-            f'<text x="150" y="{300 + n * 38}" text-anchor="middle">{html.escape(w)}</text>'
-            for n, w in enumerate(words))
-        svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="300" height="450" viewBox="0 0 300 450">
-<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
-<stop offset="0" stop-color="hsl({hue},55%,42%)"/><stop offset="1" stop-color="hsl({(hue + 40) % 360},60%,14%)"/>
-</linearGradient></defs><rect width="300" height="450" fill="url(#g)"/>
-<circle cx="150" cy="150" r="70" fill="hsla({(hue + 180) % 360},70%,70%,.25)"/>
-<g font-family="Georgia,serif" font-size="32" fill="#fff">{lines}</g>
-<text x="150" y="425" text-anchor="middle" font-family="sans-serif" font-size="16" fill="#ffffffaa">{item.year if item else ""}</text>
-</svg>"""
-        return svg.encode(), "image/svg+xml"
+        hue = int(hashlib.md5(title.encode()).hexdigest()[:2], 16) / 256
+        top = tuple(int(c * 255) for c in colorsys.hls_to_rgb(hue, 0.45, 0.55))
+        bot = tuple(int(c * 255) for c in colorsys.hls_to_rgb((hue + 0.1) % 1, 0.12, 0.6))
+        w, h = 400, 600
+        img = posters.gradient(w, h, top, bot)
+        d = ImageDraw.Draw(img)
+        acc = tuple(int(c * 255) for c in colorsys.hls_to_rgb((hue + 0.5) % 1, 0.7, 0.7))
+        r = 95 + int(hashlib.md5(title.encode()).hexdigest()[2:4], 16) % 40
+        d.ellipse([w // 2 - r, 190 - r, w // 2 + r, 190 + r], fill=acc)
+        f = posters.font("classic", 44)
+        y = 360
+        for word in title.split():
+            d.text(((w - f.getlength(word)) / 2, y), word, font=f, fill=(255, 255, 255))
+            y += 52
+        if item:
+            sf = posters.font("modern", 22)
+            d.text(((w - sf.getlength(str(item.year))) / 2, h - 50), str(item.year), font=sf, fill=(230, 230, 230))
+        img = img.resize((width, int(width * 1.5)))
+        buf = _io.BytesIO()
+        img.save(buf, "JPEG", quality=85)
+        return buf.getvalue(), "image/jpeg"
 
     def plex_collections(self, lib_key):
         return [{"title": t, "count": len(v), "smart": False, "managed": True,
-                 "sort_title": self._sort_titles.get((lk, t), t)}
+                 "sort_title": self._sort_titles.get((lk, t), t),
+                 "has_poster": (lk, t) in self._posters}
                 for (lk, t), v in self._collections.items() if lk == str(lib_key)]
 
     def external_sample(self, lib_key: str, source: dict) -> list[dict]:

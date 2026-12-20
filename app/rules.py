@@ -59,6 +59,11 @@ def normalize(rule: dict) -> dict:
     vis = r.get("visibility") or {}
     r["visibility"] = {k: bool(vis[k]) for k in ("library", "home", "shared") if k in vis}
     r["draft"] = bool(r.get("draft", False))
+    p = r.get("poster") or {}
+    r["poster"] = {k: p[k] for k in ("style", "color", "font", "text", "subtitle", "upload_id", "show_title")
+                   if p.get(k) not in (None, "")}
+    if not r["poster"].get("style"):
+        r["poster"]["style"] = "none"
     return r
 
 
@@ -173,6 +178,15 @@ def run_collection(cid: int, backend: Backend) -> dict:
                 result = backend.apply(rule["library"], rule["name"], res.items, rule)
                 if res.warnings:
                     result["message"] += " (warnings: " + "; ".join(res.warnings) + ")"
+                if result.get("status") == "ok":
+                    from . import poster_service
+                    try:
+                        note = poster_service.apply(cid, rule, backend, settings_dict(), res.items)
+                        if note:
+                            result["message"] += f", {note}"
+                    except Exception as e:
+                        log.warning("Poster failed: %s", e)
+                        result["message"] += f" (poster failed: {e})"
                 if rule.get("draft"):
                     rule["draft"] = False
                     db.update_collection(cid, rule)

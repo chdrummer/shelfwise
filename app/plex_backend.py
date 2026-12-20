@@ -226,6 +226,21 @@ class PlexBackend(Backend):
             col.editSortTitle(sort_title)
         return True
 
+    def upload_poster(self, lib_key: str, title: str, data: bytes) -> bool:
+        import tempfile
+        col = self._collection(lib_key, title)
+        if col is None:
+            return False
+        with tempfile.NamedTemporaryFile(suffix=".jpg") as tmp:
+            tmp.write(data)
+            tmp.flush()
+            col.uploadPoster(filepath=tmp.name)
+        try:
+            col.lockPoster()  # so Plex doesn't swap it back
+        except Exception:
+            pass
+        return True
+
     def delete_collection(self, lib_key: str, title: str) -> bool:
         col = self._collection(lib_key, title)
         if col is None:
@@ -233,8 +248,8 @@ class PlexBackend(Backend):
         col.delete()
         return True
 
-    def image(self, path: str) -> tuple[bytes, str]:
-        q = urllib.parse.urlencode({"width": 300, "height": 450, "minSize": 1, "upscale": 1,
+    def image(self, path: str, width: int = 300) -> tuple[bytes, str]:
+        q = urllib.parse.urlencode({"width": width, "height": int(width * 1.5), "minSize": 1, "upscale": 1,
                                     "url": path})
         r = self.session.get(f"{self.url}/photo/:/transcode?{q}",
                              headers={"X-Plex-Token": self.token}, timeout=15)

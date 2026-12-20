@@ -176,6 +176,27 @@ details.more[open] summary { margin-bottom: 10px; }
 .drop { border: 2px dashed var(--line); border-radius: var(--radius); padding: 18px; text-align: center; color: var(--muted); }
 .drop.over { border-color: var(--accent); color: var(--text); }
 
+/* posters */
+.poster-ed { display: grid; grid-template-columns: minmax(0, 1fr) 190px; gap: 18px; align-items: start; }
+.poster-ed:has(.poster-frame.hidden) { grid-template-columns: 1fr; }
+.style-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+.swatches { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 4px; }
+.swatch { width: 32px; height: 32px; border-radius: 50%; border: 2px solid var(--line); padding: 0; justify-content: center;
+  font-size: .62rem; color: var(--muted); background: conic-gradient(#f2a93b, #c8323c, #7b5cd6, #1f7fbf, #2f9e5b, #f2a93b); position: relative; }
+.swatch[data-color="auto"] { background: var(--bg); }
+.swatch.on { outline: 2px solid var(--text); outline-offset: 2px; }
+.swatch.custom { display: inline-flex; align-items: center; cursor: pointer; font-size: 1rem; color: #fff; overflow: hidden; }
+.swatch.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.font-bold { font-family: Impact, "Arial Narrow", sans-serif; letter-spacing: .03em; }
+.font-modern { font-weight: 800; }
+.font-classic { font-family: var(--serif); }
+.poster-frame img { width: 100%; aspect-ratio: 2/3; border-radius: 9px; background: var(--panel-2); display: block; object-fit: cover;
+  border: 1px solid var(--line); transition: opacity .2s; }
+.poster-frame img.busy { opacity: .45; }
+.poster-warn { margin-top: 6px; }
+.upload-row { display: flex; gap: 10px; align-items: center; }
+@media (max-width: 560px) { .poster-ed { grid-template-columns: 1fr; } .poster-frame { max-width: 240px; } }
+
 /* arrange */
 .arrange { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ar-row { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line);
