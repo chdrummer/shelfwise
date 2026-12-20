@@ -6,6 +6,7 @@ The easy way to build and manage Plex collections. No YAML required.
 - **Starter packs.** Decades, genres, studios, content ratings, "Recently Added", "Unwatched Gems", trending lists and more, built from what's actually in your library. Tick the ones you want and you're done.
 - **Preview before anything changes.** Every collection shows its posters, what's new (+) and what will be removed (−), plus titles on a list that you don't own yet.
 - **Kometa import.** Paste or drop your Kometa / Plex Meta Manager files. Each collection is marked *ready*, *partly supported* or *not supported yet*, with notes on what was skipped. Imports arrive as drafts, and nothing is built until you preview it.
+- **Arrange.** Drag collections into the order you want (arrows on phones). Shelfwise sets the sort titles in Plex for you.
 - **Keeps itself up to date.** Each collection rebuilds every 6 hours, daily, weekly or only when you click Build.
 - **Unraid-first.** One container, one port, one appdata folder, PUID/PGID 99/100 by default.
 

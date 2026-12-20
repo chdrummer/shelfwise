@@ -381,6 +381,35 @@ def run_one(cid: int):
     return rules.run_collection(cid, backend())
 
 
+@app.post("/api/libraries/{lib_key}/order")
+def set_order(lib_key: str, body: dict = Body(...)):
+    """Save the order of managed collections by giving each a numbered sort title."""
+    ids = [int(i) for i in body.get("ids", [])]
+    rows = {c["id"]: c for c in db.list_collections() if c["rule"]["library"] == str(lib_key)}
+    unknown = [i for i in ids if i not in rows]
+    if unknown:
+        raise HTTPException(400, "Some of those collections no longer exist. Reload and try again.")
+    b = backend()
+    applied, waiting, failed = 0, 0, []
+    for pos, cid in enumerate(ids, start=1):
+        rule = dict(rows[cid]["rule"])
+        rule["sort_title"] = rules.position_sort_title(pos, rule["name"])
+        rule["position"] = pos
+        db.update_collection(cid, rule)
+        if rule.get("draft"):
+            waiting += 1
+            continue
+        try:
+            if b.set_sort_title(rule["library"], rule["name"], rule["sort_title"]):
+                applied += 1
+            else:
+                waiting += 1  # not built yet; it gets the sort title on its first build
+        except Exception as e:
+            log.warning("Couldn't set sort title for %s: %s", rule["name"], e)
+            failed.append(rule["name"])
+    return {"applied": applied, "waiting": waiting, "failed": failed}
+
+
 @app.post("/api/run-all")
 def run_all():
     b = backend()

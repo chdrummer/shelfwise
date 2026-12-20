@@ -63,3 +63,21 @@ def test_delete_and_settings(client):
 
 def test_image_path_guard(client):
     assert client.get("/api/image", params={"path": "http://evil"}).status_code == 400
+
+
+def test_arrange_order(client):
+    ids = []
+    for name in ("Zeta", "Alpha", "Mid"):
+        rule = {"name": name, "library": "1", "sources": [{"type": "plex", "filters": {}}], "limit": 3}
+        ids.append(client.post("/api/collections", json={"rule": rule, "build": True}).json()["id"])
+    draft = client.post("/api/collections", json={"rule": {"name": "Later", "library": "1", "draft": True,
+                                                           "sources": [{"type": "plex", "filters": {}}]}}).json()
+    order = [ids[1], draft["id"], ids[2], ids[0]]
+    r = client.post("/api/libraries/1/order", json={"ids": order}).json()
+    assert r == {"applied": 3, "waiting": 1, "failed": []}
+    cols = {c["id"]: c["rule"] for c in client.get("/api/collections").json()}
+    assert cols[ids[1]]["sort_title"] == "!001 Alpha"
+    assert cols[ids[0]]["sort_title"] == "!004 Zeta"
+    plex = {c["title"]: c["sort_title"] for c in client.get("/api/libraries/1/plex-collections").json()}
+    assert plex["Zeta"] == "!004 Zeta"
+    assert client.post("/api/libraries/1/order", json={"ids": [99999]}).status_code == 400

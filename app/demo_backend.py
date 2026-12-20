@@ -64,6 +64,7 @@ class DemoBackend(Backend):
         self._libs = [Library("1", "Movies", "movie"), Library("2", "TV Shows", "show")]
         self._items = {"1": _make("movie", 220, 7), "2": _make("show", 60, 11)}
         self._collections: dict = {}  # (lib, title) -> list of keys
+        self._sort_titles: dict = {}
 
     def server_name(self) -> str:
         return "Demo Server"
@@ -97,6 +98,12 @@ class DemoBackend(Backend):
         return {"status": "ok", "message": f"{verb}: {len(new)} items (+{added} / -{removed})",
                 "added": added, "removed": removed, "total": len(new)}
 
+    def set_sort_title(self, lib_key, title, sort_title):
+        if (str(lib_key), title) not in self._collections:
+            return False
+        self._sort_titles[(str(lib_key), title)] = sort_title
+        return True
+
     def delete_collection(self, lib_key, title):
         return self._collections.pop((str(lib_key), title), None) is not None
 
@@ -120,7 +127,8 @@ class DemoBackend(Backend):
         return svg.encode(), "image/svg+xml"
 
     def plex_collections(self, lib_key):
-        return [{"title": t, "count": len(v), "smart": False, "managed": True}
+        return [{"title": t, "count": len(v), "smart": False, "managed": True,
+                 "sort_title": self._sort_titles.get((lk, t), t)}
                 for (lk, t), v in self._collections.items() if lk == str(lib_key)]
 
     def external_sample(self, lib_key: str, source: dict) -> list[dict]:

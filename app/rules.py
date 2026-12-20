@@ -183,6 +183,11 @@ def run_collection(cid: int, backend: Backend) -> dict:
         return result
 
 
+def position_sort_title(position: int, name: str) -> str:
+    """Sort title that puts a collection at a fixed spot above A–Z collections in Plex."""
+    return f"!{position:03d} {name}"
+
+
 def due_collections(now: Optional[float] = None) -> list[int]:
     now = now or time.time()
     out = []

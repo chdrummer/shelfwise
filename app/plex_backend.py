@@ -218,6 +218,14 @@ class PlexBackend(Backend):
         except Exception as e:
             log.warning("Could not reorder collection: %s", e)
 
+    def set_sort_title(self, lib_key: str, title: str, sort_title: str) -> bool:
+        col = self._collection(lib_key, title)
+        if col is None:
+            return False
+        if col.titleSort != sort_title:
+            col.editSortTitle(sort_title)
+        return True
+
     def delete_collection(self, lib_key: str, title: str) -> bool:
         col = self._collection(lib_key, title)
         if col is None:

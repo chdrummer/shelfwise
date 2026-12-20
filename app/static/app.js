@@ -90,6 +90,10 @@ function sourceLabel(s) {
   return s.type;
 }
 
+// Plex lists collections by sort title (or name), so mirror that here.
+const plexKey = (r) => (r.sort_title || r.name).toLowerCase();
+const byPlexOrder = (a, b) => plexKey(a.rule).localeCompare(plexKey(b.rule), "en", { numeric: true });
+
 // ---------------------------------------------------------------------------
 // boot & routing
 // ---------------------------------------------------------------------------
@@ -126,6 +130,7 @@ async function route() {
     if (path === "/") return viewHome();
     if (path.startsWith("/edit/")) return viewEditor(path.split("/")[2], params);
     if (path === "/packs") return viewPacks();
+    if (path === "/arrange") return viewArrange();
     if (path === "/import") return viewImport();
     if (path === "/settings") return viewSettings();
     app.innerHTML = `<div class="empty-state"><h2>Page not found</h2><a href="#/">Go home</a></div>`;
@@ -244,7 +249,7 @@ function wireLibTabs(rerender) {
 
 async function viewHome() {
   S.collections = await api("GET", "/api/collections");
-  const mine = S.collections.filter((c) => c.rule.library === S.lib);
+  const mine = S.collections.filter((c) => c.rule.library === S.lib).sort(byPlexOrder);
   const drafts = mine.filter((c) => c.rule.draft);
   const live = mine.filter((c) => !c.rule.draft);
   const sched = S.meta.schedules;
@@ -266,6 +271,7 @@ async function viewHome() {
   app.innerHTML = `
     <div class="page-head"><div><h1>Collections</h1><p class="muted" style="margin:0">${live.length} managed in ${esc(libName)}${drafts.length ? ` · ${drafts.length} drafts` : ""}</p></div>
       <span class="spacer"></span>
+      ${mine.length > 1 ? '<a class="btn" href="#/arrange">Arrange</a>' : ""}
       ${live.length ? '<button id="run-all">Build all</button>' : ""}
       <a class="btn primary" href="#/edit/new">+ New collection</a></div>
     ${libTabs()}
@@ -434,7 +440,7 @@ async function viewEditor(id, params) {
         </div>
         <div class="card stack"><h3>How it shows in Plex</h3>
           <label class="field"><span>Description</span><input type="text" id="f-summary" value="${esc(rule.summary)}" placeholder="Optional"></label>
-          <label class="field"><span>Sort title (controls where it sits in the list)</span><input type="text" id="f-sorttitle" value="${esc(rule.sort_title)}" placeholder="Optional, e.g. !01 Trending"></label>
+          <label class="field"><span>Sort title (controls where it sits in the list)</span><input type="text" id="f-sorttitle" value="${esc(rule.sort_title)}" placeholder="Optional. Easier: use Arrange on the Collections page"></label>
           <div><span class="small muted">Show on</span><div class="row" style="margin-top:4px">
             ${[["library", "Library recommended"], ["home", "My Home"], ["shared", "Friends' Home"]].map(([k, l]) => `
               <label class="check"><input type="checkbox" data-vis="${k}" ${rule.visibility[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
@@ -593,6 +599,85 @@ async function viewEditor(id, params) {
   $("#save").onclick = () => save(false);
   $("#save-build").onclick = () => save(true);
   if (row || rule.sources.some((s) => s.type === "plex")) runPreview();
+}
+
+// ---------------------------------------------------------------------------
+// arrange (order of collections in Plex)
+// ---------------------------------------------------------------------------
+async function viewArrange() {
+  S.collections = await api("GET", "/api/collections");
+  let list = S.collections.filter((c) => c.rule.library === S.lib).sort(byPlexOrder);
+  const libName = S.libs.find((l) => l.key === S.lib)?.title || "";
+  let dirty = false;
+  app.innerHTML = `
+    <div class="page-head"><div><a href="#/" class="small">← Collections</a><h1>Arrange</h1>
+      <p class="muted" style="margin:0">Drag collections into the order you want them in ${esc(libName)}. Other Plex collections stay below these, A–Z.</p></div></div>
+    ${libTabs()}
+    <ol class="arrange" id="arrange"></ol>
+    <div class="bottom-bar"><span class="muted small" id="ar-state">Drag the handle, or use the arrows.</span><span class="spacer"></span>
+      <button id="ar-az">Sort A–Z</button><a class="btn ghost" href="#/">Cancel</a><button class="primary" id="ar-save" disabled>Save order</button></div>`;
+  wireLibTabs(viewArrange);
+  const box = $("#arrange");
+  const markDirty = () => { dirty = true; $("#ar-save").disabled = false; $("#ar-state").textContent = "Not saved yet"; };
+  function draw() {
+    box.innerHTML = list.map((c, i) => `<li class="ar-row" data-id="${c.id}">
+      <span class="ar-handle" title="Drag to move" aria-hidden="true">⠿</span>
+      <span class="ar-num">${i + 1}</span>
+      <span class="ar-name">${esc(c.rule.name)} ${c.rule.draft ? '<span class="badge accent">draft</span>' : ""}</span>
+      <button class="ghost ar-btn" data-mv="-1" ${i === 0 ? "disabled" : ""} aria-label="Move up">↑</button>
+      <button class="ghost ar-btn" data-mv="1" ${i === list.length - 1 ? "disabled" : ""} aria-label="Move down">↓</button></li>`).join("");
+  }
+  draw();
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-mv]"); if (!b) return;
+    const i = list.findIndex((c) => String(c.id) === b.closest(".ar-row").dataset.id);
+    const j = i + Number(b.dataset.mv);
+    if (j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    draw(); markDirty();
+    box.querySelector(`[data-id="${list[j].id}"] [data-mv="${b.dataset.mv}"]`)?.focus();
+  });
+  // Pointer-based dragging works for mouse and touch alike.
+  box.addEventListener("pointerdown", (e) => {
+    const handle = e.target.closest(".ar-handle"); if (!handle) return;
+    e.preventDefault();
+    const row = handle.closest(".ar-row");
+    row.classList.add("dragging");
+    // Listen on window: moving the row in the page would drop pointer capture.
+    const move = (ev) => {
+      const rows = $$(".ar-row", box).filter((r) => r !== row);
+      const after = rows.find((r) => { const rc = r.getBoundingClientRect(); return ev.clientY < rc.top + rc.height / 2; });
+      if (after) box.insertBefore(row, after); else box.appendChild(row);
+      if (ev.clientY < 80) window.scrollBy(0, -12);
+      if (ev.clientY > window.innerHeight - 90) window.scrollBy(0, 12);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      row.classList.remove("dragging");
+      const ids = $$(".ar-row", box).map((r) => r.dataset.id);
+      const changed = ids.join() !== list.map((c) => String(c.id)).join();
+      list = ids.map((id) => list.find((c) => String(c.id) === id));
+      draw();
+      if (changed) markDirty();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  });
+  $("#ar-az").onclick = () => { list.sort((a, b) => a.rule.name.localeCompare(b.rule.name, "en", { numeric: true })); draw(); markDirty(); };
+  $("#ar-save").onclick = async (e) => {
+    e.target.disabled = true; e.target.innerHTML = '<span class="spinner"></span> Saving…';
+    try {
+      const r = await api("POST", `/api/libraries/${S.lib}/order`, { ids: list.map((c) => c.id) });
+      const parts = [`Order saved${r.applied ? `, updated ${r.applied} in Plex` : ""}`];
+      if (r.waiting) parts.push(`${r.waiting} will follow when they're built`);
+      toast(parts.join("; ") + (r.failed.length ? `. Couldn't update: ${r.failed.join(", ")}` : ""), !!r.failed.length);
+      dirty = false;
+      location.hash = "#/";
+    } catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = "Save order"; }
+  };
 }
 
 // ---------------------------------------------------------------------------
