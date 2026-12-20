@@ -11,7 +11,7 @@ The easy way to build and manage Plex collections. No YAML required.
 - **Keeps itself up to date.** Each collection rebuilds every 6 hours, daily, weekly or only when you click Build.
 - **Unraid-first.** One container, one port, one appdata folder, PUID/PGID 99/100 by default.
 
-![Editor with live preview](docs/editor.png)
+![Collections page](docs/collections.png)
 
 ## Sources
 

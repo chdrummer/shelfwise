@@ -104,6 +104,9 @@ class DemoBackend(Backend):
         self._sort_titles[(str(lib_key), title)] = sort_title
         return True
 
+    def collection_thumb(self, lib_key, title):
+        return None
+
     def upload_poster(self, lib_key, title, data):
         if (str(lib_key), title) not in self._collections:
             return False

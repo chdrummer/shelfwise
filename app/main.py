@@ -125,6 +125,8 @@ def status():
             log.warning("Server name failed: %s", e)
     return {
         "version": config.VERSION,
+        "app_name": config.APP_NAME,
+        "label": config.MANAGED_LABEL,
         "connected": b is not None,
         "demo": bool(b and b.demo),
         "server_name": name,
@@ -397,6 +399,29 @@ def delete_collection(cid: int, remove_from_plex: bool = False):
     return {"ok": True, "removed_from_plex": removed}
 
 
+@app.get("/api/collections/{cid}/poster")
+def collection_poster(cid: int):
+    """The poster shown on the Collections page: ours if we made one, else Plex's."""
+    row = db.get_collection(cid)
+    if not row:
+        raise HTTPException(404, "Not found.")
+    cached = poster_service.cache_path(cid)
+    if cached.exists():
+        return FileResponse(cached, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+    if row["rule"].get("draft"):
+        raise HTTPException(404, "No poster yet.")
+    try:
+        thumb = backend().collection_thumb(row["rule"]["library"], row["rule"]["name"])
+        if thumb:
+            data, ctype = backend().image(thumb, 400)
+            return Response(data, media_type=ctype, headers={"Cache-Control": "max-age=300"})
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.debug("collection poster failed: %s", e)
+    raise HTTPException(404, "No poster yet.")
+
+
 @app.post("/api/collections/{cid}/run")
 def run_one(cid: int):
     return rules.run_collection(cid, backend())
@@ -550,6 +575,7 @@ def import_kometa(body: dict = Body(...)):
 # Static UI
 # ---------------------------------------------------------------------------
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.mount("/fonts", StaticFiles(directory=Path(__file__).parent / "fonts"), name="fonts")
 
 
 @app.get("/")

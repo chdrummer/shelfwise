@@ -226,6 +226,10 @@ class PlexBackend(Backend):
             col.editSortTitle(sort_title)
         return True
 
+    def collection_thumb(self, lib_key: str, title: str) -> Optional[str]:
+        col = self._collection(lib_key, title)
+        return getattr(col, "thumb", None) if col is not None else None
+
     def upload_poster(self, lib_key: str, title: str, data: bytes) -> bool:
         import tempfile
         col = self._collection(lib_key, title)

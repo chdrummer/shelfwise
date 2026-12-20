@@ -143,13 +143,24 @@ def apply(cid: int, rule: dict, backend: Backend, settings: dict, items: Optiona
         return None
     digest = hashlib.sha1(data).hexdigest()
     key = f"poster_hash:{cid}"
-    if not force and db.get_setting(key) == digest:
+    if not force and db.get_setting(key) == digest and cache_path(cid).exists():
         return None
     if backend.upload_poster(rule["library"], rule["name"], data):
         db.set_setting(key, digest)
+        cache_path(cid).write_bytes(data)  # shown on the Collections page
         return "poster updated" + (f" ({'; '.join(warnings)})" if warnings else "")
     return None
 
 
+def cache_path(cid: int):
+    d = upload_dir() / "cache"
+    d.mkdir(parents=True, exist_ok=True)
+    return d / f"{int(cid)}.jpg"
+
+
 def forget(cid: int):
     db.set_setting(f"poster_hash:{cid}", None)
+    try:
+        cache_path(cid).unlink()
+    except FileNotFoundError:
+        pass

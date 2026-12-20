@@ -20,6 +20,7 @@ async function api(method, path, body) {
   if (!res.ok) throw new Error((data && data.detail) || `Request failed (${res.status})`);
   return data;
 }
+const APP = () => (S.status && S.status.app_name) || "Shelfwise";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 function toast(msg, bad = false) {
   const t = document.createElement("div");
@@ -123,6 +124,9 @@ const byPlexOrder = (a, b) => plexKey(a.rule).localeCompare(plexKey(b.rule), "en
 // ---------------------------------------------------------------------------
 async function refreshStatus() {
   S.status = await api("GET", "/api/status");
+  const name = S.status.app_name || "Shelfwise";
+  document.title = name;
+  $("#brand-name").innerHTML = `${esc(name.toLowerCase())}<b>.</b>`;
   const pill = $("#server-pill");
   if (S.status.connected) {
     pill.innerHTML = `<span class="dot ${S.status.demo ? "demo" : ""}"></span><b>${esc(S.status.server_name || "Plex")}</b>${S.status.demo ? " (demo)" : ""}`;
@@ -174,7 +178,7 @@ function viewSetup(params) {
   if (step === "connect") {
     app.innerHTML = `<div class="setup">${dots(1)}
       <img class="logo" src="/static/icon.svg" alt="">
-      <h1>Welcome to Shelfwise</h1>
+      <h1>Welcome to ${esc(APP())}</h1>
       <p class="lead">Build and manage Plex collections in a few clicks. You'll see exactly what goes in before anything changes.</p>
       <button class="primary big" id="plex-signin">Sign in with Plex</button>
       <div id="signin-state" class="muted small" style="margin-top:14px"></div>
@@ -185,7 +189,7 @@ function viewSetup(params) {
           <label class="field"><span>Plex token (<a href="https://support.plex.tv/articles/204059436-finding-an-authentication-token-x-plex-token/" target="_blank" rel="noopener">how to find it</a>)</span><input type="password" id="m-token"></label>
           <div class="row end"><button id="m-go">Connect</button></div>
         </div>
-        <div class="card"><h3>Just look around</h3><p class="muted small">Try Shelfwise on a pretend library. Nothing touches your real server.</p><button id="demo-go">Use demo data</button></div>
+        <div class="card"><h3>Just look around</h3><p class="muted small">Try ${esc(APP())} on a pretend library. Nothing touches your real server.</p><button id="demo-go">Use demo data</button></div>
       </details></div>`;
     $("#plex-signin").onclick = plexSignIn;
     $("#m-go").onclick = async () => {
@@ -250,7 +254,7 @@ async function plexSignIn() {
     state.innerHTML = `<div class="card"><h3>Which server?</h3><div class="server-pick">${r.servers.map((s) => `
       <button data-id="${esc(s.id)}" ${s.reachable ? "" : 'data-unreachable="1"'}><span>${esc(s.name)}${s.owned ? "" : ' <span class="badge">shared with you</span>'}</span>
       <span class="small ${s.reachable ? "muted" : "danger"}">${s.reachable ? esc(s.url) : "can't reach it"}</span></button>`).join("")}</div>
-      <p class="small muted">If Shelfwise can't reach your server, enter its address below.</p>
+      <p class="small muted">If ${esc(APP())} can't reach your server, enter its address below.</p>
       <input type="url" id="sv-url" placeholder="http://192.168.1.10:32400"></div>`;
     $$(".server-pick button", state).forEach((b) => (b.onclick = async () => {
       try { await api("POST", "/api/auth/plex/select", { id: b.dataset.id, url: $("#sv-url").value || null }); await afterConnect(); }
@@ -272,42 +276,67 @@ function wireLibTabs(rerender) {
   $$(".tabs [data-lib]").forEach((b) => (b.onclick = () => { setLib(b.dataset.lib); rerender(); }));
 }
 
+let homeFilter = "all";
+function nameHue(name) { let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; }
+function itemCount(c) { const m = /(\d+) items/.exec(c.last_message || ""); return m ? Number(m[1]) : null; }
+function cardState(c) {
+  if (c.rule.draft) return ["draft", "Draft"];
+  if (c.last_status === "error") return ["warn", "Needs attention"];
+  if (c.last_status === "empty") return ["warn", "Empty"];
+  if (!c.rule.enabled) return ["paused", "Paused"];
+  if (!c.last_run) return ["draft", "Not built"];
+  return ["live", "Live"];
+}
+
 async function viewHome() {
   S.collections = await api("GET", "/api/collections");
   const mine = S.collections.filter((c) => c.rule.library === S.lib).sort(byPlexOrder);
-  const drafts = mine.filter((c) => c.rule.draft);
-  const live = mine.filter((c) => !c.rule.draft);
+  const counts = { all: mine.length, live: 0, draft: 0, warn: 0 };
+  mine.forEach((c) => { const k = cardState(c)[0]; if (k in counts) counts[k]++; });
+  const keep = { all: () => true, live: (c) => cardState(c)[0] === "live", draft: (c) => cardState(c)[0] === "draft", warn: (c) => cardState(c)[0] === "warn" }[homeFilter] || (() => true);
+  const shown = mine.filter(keep);
   const sched = S.meta.schedules;
+  const lib = S.libs.find((l) => l.key === S.lib);
   const card = (c) => {
-    const r = c.rule;
-    const st = c.last_status ? `<div class="status-line ${c.last_status}">${c.last_status === "ok" ? "✓" : c.last_status === "error" ? "⚠" : "•"} ${esc(c.last_message || "")} · ${ago(c.last_run)}</div>`
-      : `<div class="status-line muted">${r.draft ? "Not built yet — preview it first" : "Not built yet"}</div>`;
-    return `<div class="col-card ${r.draft ? "draft" : ""}" data-id="${c.id}">
-      <div class="row"><h3>${esc(r.name)}</h3><span class="spacer"></span>${r.draft ? '<span class="badge accent">draft</span>' : ""}${!r.enabled ? '<span class="badge">paused</span>' : ""}</div>
-      <div class="meta">${r.sources.map((s) => esc(sourceLabel(s))).join("<br>")}</div>
-      <div class="meta">${esc(sched[r.schedule] || r.schedule)}${r.limit ? ` · max ${r.limit}` : ""}${r.mode === "append" ? " · add-only" : ""}</div>
-      ${st}
-      <div class="actions">
-        ${r.draft ? `<button class="primary" data-a="edit">Preview & build</button>` : `<button class="primary" data-a="run">Build now</button><button data-a="edit">Edit</button>`}
-        <span class="spacer"></span><button class="ghost danger" data-a="del" title="Delete">Delete</button>
-      </div></div>`;
+    const r = c.rule, [kind, label] = cardState(c), n = itemCount(c), hue = nameHue(r.name);
+    const meta = r.draft ? (r.sources.length ? "Draft · preview, then build" : "Draft")
+      : kind === "warn" ? esc(c.last_message || "Something went wrong")
+      : `${n !== null ? `${n} titles · ` : ""}${{ daily: "daily", "6h": "every 6h", weekly: "weekly", manual: "manual" }[r.schedule] || ""}`;
+    return `<article class="wall-card" data-id="${c.id}">
+      <button class="wall-art" data-a="edit" aria-label="Open ${esc(r.name)}"
+        style="background: radial-gradient(120% 80% at 20% 10%, hsl(${hue} 80% 58%) 0%, transparent 60%), linear-gradient(170deg, hsl(${hue} 75% 52%) 0%, hsl(${(hue + 20) % 360} 70% 10%) 75%)">
+        <span class="wall-fallback"><i></i><span>${esc(r.name)}</span></span>
+        <img alt="" loading="lazy" src="/api/collections/${c.id}/poster?v=${Math.round(c.last_run || 0)}" onerror="this.remove()">
+        <span class="wall-badge ${kind}">${label}</span>
+      </button>
+      <div class="wall-meta"><div><b title="${esc(r.name)}">${esc(r.name)}</b><small title="${esc(c.last_message || "")}">${meta}</small></div>
+        <button class="more-btn" data-a="menu" aria-label="More actions for ${esc(r.name)}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button></div>
+    </article>`;
   };
-  const libName = S.libs.find((l) => l.key === S.lib)?.title || "";
+  const filterBtn = (k, label) => `<button class="pill ${homeFilter === k ? "on" : ""}" data-filter="${k}">${label}${k !== "all" && counts[k] ? ` <span class="muted">${counts[k]}</span>` : ""}</button>`;
   app.innerHTML = `
-    <div class="page-head"><div><h1>Collections</h1><p class="muted" style="margin:0">${live.length} managed in ${esc(libName)}${drafts.length ? ` · ${drafts.length} drafts` : ""}</p></div>
+    <section class="wall-head">
+      <div><p class="eyebrow">${esc(lib?.title || "")} · ${mine.length} collection${mine.length === 1 ? "" : "s"}</p><h1 style="margin:0">Your shelves</h1></div>
       <span class="spacer"></span>
-      ${mine.length ? '<button id="posters-all">Posters</button>' : ""}
-      ${mine.length > 1 ? '<a class="btn" href="#/arrange">Arrange</a>' : ""}
-      ${live.length ? '<button id="run-all">Build all</button>' : ""}
-      <a class="btn primary" href="#/edit/new">+ New collection</a></div>
-    ${libTabs()}
+      <div class="wall-actions">
+        ${mine.length ? '<button id="posters-all">Posters</button>' : ""}
+        ${mine.length > 1 ? '<a class="btn" href="#/arrange">Arrange</a>' : ""}
+        ${counts.all - counts.draft ? '<button id="run-all">Build all</button>' : ""}
+        <a class="btn primary" href="#/edit/new">+ New collection</a>
+      </div>
+    </section>
+    <div class="wall-filters">
+      ${S.libs.length > 1 ? S.libs.map((l) => `<button class="pill ${l.key === S.lib ? "on" : ""}" data-lib="${l.key}">${esc(l.title)}</button>`).join("") + '<span class="sep"></span>' : ""}
+      ${mine.length ? filterBtn("all", "All") + filterBtn("live", "Live") + (counts.draft ? filterBtn("draft", "Drafts") : "") + (counts.warn ? filterBtn("warn", "Needs attention") : "") : ""}
+    </div>
     ${!mine.length ? `<div class="card empty-state"><h2>No collections here yet</h2>
         <p class="muted">The quickest start is a starter pack: decades, genres, studios and more, built from what you actually have.</p>
-        <div class="row"><a class="btn primary" href="#/packs">Browse starter packs</a><a class="btn" href="#/edit/new">Make my own</a><a class="btn" href="#/import">Import from Kometa</a></div></div>` : ""}
-    ${drafts.length ? `<div class="section-title"><h2>Drafts</h2><span class="muted small">Imported or saved without building. Preview each one, then build it.</span></div>
-       <div class="col-list" style="margin-bottom:28px">${drafts.map(card).join("")}</div>` : ""}
-    ${live.length ? `${drafts.length ? '<div class="section-title"><h2>Live</h2></div>' : ""}<div class="col-list">${live.map(card).join("")}</div>` : ""}`;
-  wireLibTabs(viewHome);
+        <div class="row"><a class="btn primary" href="#/packs">Browse starter packs</a><a class="btn" href="#/edit/new">Make my own</a><a class="btn" href="#/import">Import from Kometa</a></div></div>`
+      : `<div class="wall">${shown.map(card).join("")}
+        <a class="wall-add" href="#/packs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><b>Add a starter pack</b><span class="small">Decades, genres, studios</span></a></div>
+        ${!shown.length ? '<p class="muted">Nothing matches this filter.</p>' : ""}`}`;
+  $$("[data-lib]", app).forEach((b) => (b.onclick = () => { setLib(b.dataset.lib); homeFilter = "all"; viewHome(); }));
+  $$("[data-filter]", app).forEach((b) => (b.onclick = () => { homeFilter = b.dataset.filter; viewHome(); }));
   if ($("#posters-all")) $("#posters-all").onclick = postersModal;
   if ($("#run-all")) $("#run-all").onclick = async (e) => {
     e.target.disabled = true; e.target.innerHTML = '<span class="spinner"></span> Building…';
@@ -316,26 +345,48 @@ async function viewHome() {
     catch (err) { toast(err.message, true); }
     viewHome();
   };
-  $$(".col-card").forEach((el) => {
+  const closeMenus = () => $$(".menu", app).forEach((m) => m.remove());
+  document.onclick = (e) => { if (!e.target.closest(".menu, [data-a=menu]")) closeMenus(); };
+  $$(".wall-card").forEach((el) => {
     const id = el.dataset.id;
-    el.querySelectorAll("[data-a]").forEach((b) => (b.onclick = async () => {
-      const a = b.dataset.a;
+    const c = S.collections.find((x) => String(x.id) === id);
+    const act = async (a, b) => {
       if (a === "edit") location.hash = `#/edit/${id}`;
       if (a === "run") {
-        b.disabled = true; b.innerHTML = '<span class="spinner"></span>';
+        closeMenus();
+        const over = document.createElement("div"); over.className = "spinner-over"; over.innerHTML = '<span class="spinner"></span>';
+        $(".wall-art", el).appendChild(over);
         try { const r = await api("POST", `/api/collections/${id}/run`); toast(r.message, r.status === "error"); }
         catch (err) { toast(err.message, true); }
         viewHome();
       }
+      if (a === "pause") {
+        closeMenus();
+        await api("PUT", `/api/collections/${id}`, { rule: { ...c.rule, enabled: !c.rule.enabled } });
+        toast(c.rule.enabled ? "Paused: it won't rebuild on its own" : "Resumed"); viewHome();
+      }
       if (a === "del") {
-        const c = S.collections.find((x) => String(x.id) === id);
-        const ok = await confirmBox(`Delete “${c.rule.name}”?`, "Shelfwise will stop managing it.", "Delete",
+        closeMenus();
+        const ok = await confirmBox(`Delete “${c.rule.name}”?`, `${esc(S.status.app_name || "Shelfwise")} will stop managing it.`, "Delete",
           c.rule.draft ? "" : `<label class="check"><input type="checkbox" name="plex" checked> Also remove the collection from Plex</label>`);
         if (!ok) return;
         await api("DELETE", `/api/collections/${id}?remove_from_plex=${!!ok.checks.plex}`);
         toast("Deleted"); viewHome();
       }
-    }));
+      if (a === "menu") {
+        const open = $(".menu", el); closeMenus(); if (open) return;
+        const m = document.createElement("div");
+        m.className = "menu";
+        m.innerHTML = `<button data-m="edit">${c.rule.draft ? "Preview & build" : "Edit"}</button>
+          ${c.rule.draft ? "" : '<button data-m="run">Build now</button>'}
+          ${c.rule.draft ? "" : `<button data-m="pause">${c.rule.enabled ? "Pause" : "Resume"}</button>`}
+          <button class="danger" data-m="del">Delete</button>`;
+        $$("[data-m]", m).forEach((x) => (x.onclick = () => act(x.dataset.m, x)));
+        el.appendChild(m);
+        $("[data-m]", m).focus();
+      }
+    };
+    $$("[data-a]", el).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); act(b.dataset.a, b); }));
   });
 }
 
@@ -716,7 +767,7 @@ async function viewEditor(id, params) {
     if (!rule.name) { toast("Give the collection a name first.", true); $("#f-name").focus(); return; }
     let removeOld = false;
     if (original && original.name !== rule.name && !original.draft) {
-      const ok = await confirmBox("Renamed", `The Plex collection is called “${esc(original.name)}”. Shelfwise will build “${esc(rule.name)}”.`, "Continue",
+      const ok = await confirmBox("Renamed", `The Plex collection is called “${esc(original.name)}”. ${esc(APP())} will build “${esc(rule.name)}”.`, "Continue",
         `<label class="check"><input type="checkbox" name="rm" checked> Remove the old “${esc(original.name)}” from Plex</label>`);
       if (!ok) return; removeOld = ok.checks.rm;
     }
@@ -929,7 +980,7 @@ function renderImport(res) {
           ${c.notes.length ? `<ul>${c.notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}</div>
         ${c.status === "unsupported" ? "" : `<button class="ghost peek" data-peek="${i}">peek</button>`}</div>`).join("")}</div>
     </div>
-    ${res.packs.length ? `<div class="card"><h2>Kometa defaults in your config</h2><p class="small muted">These become Shelfwise starter packs for the matching library.</p>
+    ${res.packs.length ? `<div class="card"><h2>Kometa defaults in your config</h2><p class="small muted">These become ${esc(APP())} starter packs for the matching library.</p>
       ${res.packs.map((p) => `<div class="row small" style="padding:4px 0"><code>default: ${esc(p.default)}</code> in ${esc(p.library)} →
         ${p.pack && p.library_key ? `<span class="badge good">${p.count ?? 0} collections from the “${esc(p.pack)}” pack</span>` : p.pack ? '<span class="badge warn">no Plex library with that name</span>' : '<span class="badge bad">not supported yet</span>'}</div>`).join("")}
       ${res.pack_rules.length ? `<label class="check" style="margin-top:10px"><input type="checkbox" id="imp-packs" checked> Include these ${res.pack_rules.length} collections</label>` : ""}</div>` : ""}
@@ -975,7 +1026,7 @@ async function viewSettings() {
       ${runs.length ? `<table class="runs">${runs.map((r) => `<tr><td class="muted" style="white-space:nowrap">${ago(r.started)}</td><td>${esc(r.name)}</td>
         <td class="status-line ${r.status}">${esc(r.message)}</td></tr>`).join("")}</table>` : '<p class="muted">Nothing built yet.</p>'}
     </div>
-    <p class="small muted">Shelfwise ${esc(st.version)} · collections it manages carry the “Shelfwise” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
+    <p class="small muted">${esc(APP())} ${esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
   wireKeyTests(app);
   $("#s-save").onclick = async () => {
     await api("POST", "/api/settings", { tmdb_key: $("#s-tmdb").value, trakt_client_id: $("#s-trakt").value });
