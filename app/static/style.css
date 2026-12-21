@@ -235,6 +235,10 @@ details.more[open] summary { margin-bottom: 10px; }
 .lib-row.on .switch::after { transform: translateX(18px); }
 .lib-row:focus-within { outline: 2px solid rgba(255,107,74,.5); outline-offset: 2px; }
 
+/* seasons */
+.season-ed { border-top: 1px solid var(--line); padding-top: 14px; }
+.season-ed select { width: auto; flex: 1; }
+
 /* arrange */
 .arrange { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ar-row { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line);

@@ -8,6 +8,7 @@ The easy way to build and manage Plex collections. No YAML required.
 - **Kometa import.** Paste or drop your Kometa / Plex Meta Manager files. Each collection is marked *ready*, *partly supported* or *not supported yet*, with notes on what was skipped. Imports arrive as drafts, and nothing is built until you preview it.
 - **Posters.** Make collection posters in one click: a mosaic of the collection's own posters, a spotlight with a blurred backdrop, a clean title card, official TMDB franchise artwork, or your own image. Pick a color (or let it match the posters) and a lettering style, see it live, and apply it to one collection or a whole library. Posters update by themselves when a collection's contents change.
 - **Radarr & Sonarr.** Titles on a TMDB, Trakt or MDBList source that you don't own can be sent to Radarr (movies) or Sonarr (shows): per collection on each build, with a cap per build, or with one button from the preview. Titles already there are skipped, and everything added gets a tag so it's easy to find.
+- **Seasonal collections.** Show a collection only part of the year (Halloween in October, Christmas in December, or any dates, even across New Year). In season it's built and pinned to Home; outside it's hidden from Home, removed until next year, or left alone. A Seasonal starter pack and Kometa's `schedule: range(...)` / `delete_not_scheduled` / `default: seasonal` carry over.
 - **Arrange.** Drag collections into the order you want (arrows on phones). Shelfwise sets the sort titles in Plex for you.
 - **Keeps itself up to date.** Each collection rebuilds every 6 hours, daily, weekly or only when you click Build.
 - **Unraid-first.** One container, one port, one appdata folder, PUID/PGID 99/100 by default.
@@ -104,7 +105,6 @@ API docs: `http://localhost:8765/api/docs`.
 
 ## Roadmap ideas
 
-- Seasonal schedules (show "Halloween" only in October) and pinning to Home
 - IMDb and Letterboxd lists
 
 ## License

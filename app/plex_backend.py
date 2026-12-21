@@ -312,6 +312,14 @@ class PlexBackend(Backend):
             col.editSortTitle(sort_title)
         return True
 
+    def set_visibility(self, lib_key: str, title: str, vis: dict) -> bool:
+        col = self._collection(lib_key, title)
+        if col is None:
+            return False
+        col.visibility().updateVisibility(recommended=vis.get("library"), home=vis.get("home"),
+                                          shared=vis.get("shared"))
+        return True
+
     def collection_thumb(self, lib_key: str, title: str) -> Optional[str]:
         col = self._collection(lib_key, title)
         return getattr(col, "thumb", None) if col is not None else None

@@ -282,8 +282,20 @@ function wireLibTabs(rerender) {
 let homeFilter = "all";
 function nameHue(name) { let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; }
 function itemCount(c) { const m = /(\d+) items/.exec(c.last_message || ""); return m ? Number(m[1]) : null; }
+// ---- seasons (mirrors app/seasons.py)
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const mmdd = (v) => { const m = /^(\d{1,2})-(\d{1,2})$/.exec(v || ""); return m ? [Number(m[1]), Number(m[2])] : null; };
+const fmtMD = (v) => { const p = mmdd(v); return p ? `${MONTHS[p[0] - 1]} ${p[1]}` : "?"; };
+function inSeason(s, d = new Date()) {
+  if (!s || !s.enabled) return true;
+  const a = mmdd(s.start), b = mmdd(s.end); if (!a || !b) return true;
+  const t = (d.getMonth() + 1) * 100 + d.getDate(), A = a[0] * 100 + a[1], B = b[0] * 100 + b[1];
+  return A <= B ? t >= A && t <= B : t >= A || t <= B;
+}
+
 function cardState(c) {
   if (c.rule.draft) return ["draft", "Draft"];
+  if (c.rule.season && c.rule.season.enabled && !inSeason(c.rule.season)) return ["paused", "Off season"];
   if (c.last_status === "error") return ["warn", "Needs attention"];
   if (c.last_status === "empty") return ["warn", "Empty"];
   if (!c.rule.enabled) return ["paused", "Paused"];
@@ -304,6 +316,8 @@ async function viewHome() {
     const r = c.rule, [kind, label] = cardState(c), n = itemCount(c), hue = nameHue(r.name);
     const meta = r.draft ? (r.sources.length ? "Draft · preview, then build" : "Draft")
       : kind === "warn" ? esc(c.last_message || "Something went wrong")
+      : label === "Off season" ? `Seasonal · back ${fmtMD(r.season.start)}`
+      : r.season && r.season.enabled ? `${n !== null ? `${n} titles · ` : ""}in season until ${fmtMD(r.season.end)}`
       : `${n !== null ? `${n} titles · ` : ""}${{ daily: "daily", "6h": "every 6h", weekly: "weekly", manual: "manual" }[r.schedule] || ""}`;
     return `<article class="wall-card" data-id="${c.id}">
       <button class="wall-art" data-a="edit" aria-label="Open ${esc(r.name)}"
@@ -603,6 +617,47 @@ async function libraryPicker(box, { compact = false } = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Season editor
+// ---------------------------------------------------------------------------
+function seasonEditor(box, rule) {
+  const s = (rule.season = rule.season || {});
+  if (s.pin === undefined) s.pin = true;
+  if (!s.outside) s.outside = "hide";
+  const days = (n) => Array.from({ length: 31 }, (_, i) => i + 1);
+  const dateSel = (which) => {
+    const p = mmdd(s[which]) || (which === "start" ? [10, 1] : [10, 31]);
+    return `<div class="row" style="gap:6px;flex-wrap:nowrap"><select data-m="${which}" aria-label="${which} month">${MONTHS.map((m, i) => `<option value="${i + 1}" ${p[0] === i + 1 ? "selected" : ""}>${m}</option>`).join("")}</select>
+      <select data-d="${which}" aria-label="${which} day">${days().map((d) => `<option ${p[1] === d ? "selected" : ""}>${d}</option>`).join("")}</select></div>`;
+  };
+  const status = () => {
+    if (!s.enabled || !s.start || !s.end) return "";
+    return inSeason(s) ? `<span class="badge good">In season now</span> until ${fmtMD(s.end)}` : `<span class="badge">Off season</span> starts ${fmtMD(s.start)}`;
+  };
+  const draw = () => {
+    box.innerHTML = `
+      <label class="check"><input type="checkbox" data-on ${s.enabled ? "checked" : ""}> Only during part of the year (seasonal)</label>
+      <div class="season-more stack ${s.enabled ? "" : "hidden"}" style="margin-top:12px">
+        <div class="chips">${S.meta.season_presets.map((p) => `<button type="button" class="chip ${s.start === p.start && s.end === p.end ? "on" : ""}" data-preset="${p.id}">${esc(p.name)} <span class="n">${fmtMD(p.start)}–${fmtMD(p.end)}</span></button>`).join("")}</div>
+        <div class="grid2"><label class="field"><span>From</span>${dateSel("start")}</label><label class="field"><span>To</span>${dateSel("end")}</label></div>
+        <label class="check"><input type="checkbox" data-pin ${s.pin ? "checked" : ""}> Pin it to Home screens while it's in season</label>
+        <label class="field"><span>Outside the season</span><select data-out>${Object.entries(S.meta.season_outside).map(([k, v]) => `<option value="${k}" ${s.outside === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+        <div class="small muted" data-status>${status()}</div>
+      </div>`;
+    const setDates = () => {
+      for (const w of ["start", "end"]) s[w] = `${String($(`[data-m="${w}"]`, box).value).padStart(2, "0")}-${String($(`[data-d="${w}"]`, box).value).padStart(2, "0")}`;
+      $$("[data-preset]", box).forEach((c) => { const p = S.meta.season_presets.find((x) => x.id === c.dataset.preset); c.classList.toggle("on", p.start === s.start && p.end === s.end); });
+      $("[data-status]", box).innerHTML = status();
+    };
+    $("[data-on]", box).onchange = (e) => { s.enabled = e.target.checked; if (s.enabled && !s.start) setDates(); $(".season-more", box).classList.toggle("hidden", !s.enabled); $("[data-status]", box).innerHTML = status(); };
+    $$("[data-m], [data-d]", box).forEach((x) => (x.onchange = setDates));
+    $$("[data-preset]", box).forEach((c) => (c.onclick = () => { const p = S.meta.season_presets.find((x) => x.id === c.dataset.preset); s.start = p.start; s.end = p.end; draw(); }));
+    $("[data-pin]", box).onchange = (e) => (s.pin = e.target.checked);
+    $("[data-out]", box).onchange = (e) => (s.outside = e.target.value);
+  };
+  draw();
+}
+
+// ---------------------------------------------------------------------------
 // Radarr / Sonarr
 // ---------------------------------------------------------------------------
 const ARR_NAME = { radarr: "Radarr", sonarr: "Sonarr" };
@@ -832,6 +887,7 @@ async function viewEditor(id, params) {
         <div class="card stack"><h3>Keep it updated</h3>
           <div class="grid2"><label class="field"><span>Rebuild</span><select id="f-sched">${Object.entries(m.schedules).map(([k, v]) => `<option value="${k}" ${rule.schedule === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
           <label class="check" style="align-self:end;padding-bottom:9px"><input type="checkbox" id="f-enabled" ${rule.enabled ? "checked" : ""}> Enabled</label></div>
+          <div class="season-ed" id="season-ui"></div>
         </div>
         <div class="sticky-actions row end">
           <button class="ghost mobile-only" id="jump-pv">Preview <span id="pv-count"></span></button>
@@ -977,6 +1033,7 @@ async function viewEditor(id, params) {
   $("#f-sorttitle").oninput = (e) => (rule.sort_title = e.target.value);
   $("#f-sched").onchange = (e) => (rule.schedule = e.target.value);
   $("#f-enabled").onchange = (e) => (rule.enabled = e.target.checked);
+  seasonEditor($("#season-ui"), rule);
   $$("[data-vis]").forEach((c) => (c.onchange = () => {
     rule.visibility = {};
     if ($$("[data-vis]").some((x) => x.checked)) $$("[data-vis]").forEach((x) => (rule.visibility[x.dataset.vis] = x.checked));

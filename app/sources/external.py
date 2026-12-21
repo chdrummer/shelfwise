@@ -93,9 +93,16 @@ def tmdb(source: dict, media: str, key: str) -> list[dict]:
             parts = sorted(data.get("parts", []), key=lambda r: r.get("release_date") or "9999")
             out = [_tmdb_row(r) for r in parts]
         elif kind == "keyword":
+            kid = str(source.get("id") or "").strip()
+            if not re.search(r"\d", kid):  # a keyword name: look it up
+                found = get("/search/keyword", query=kid).get("results", [])
+                exact = [k for k in found if k.get("name", "").lower() == kid.lower()]
+                if not (exact or found):
+                    raise SourceError(f"TMDB has no keyword called “{kid}”.")
+                kid = str((exact or found)[0]["id"])
             page = 1
             while len(out) < limit and page <= 20:
-                data = get(f"/discover/{m}", with_keywords=_id_from(source.get("id")),
+                data = get(f"/discover/{m}", with_keywords=_id_from(kid),
                            sort_by="popularity.desc", page=page)
                 out.extend(_tmdb_row(r) for r in data.get("results", []))
                 if page >= data.get("total_pages", 1):

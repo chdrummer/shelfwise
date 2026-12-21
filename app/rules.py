@@ -59,6 +59,8 @@ def normalize(rule: dict) -> dict:
     vis = r.get("visibility") or {}
     r["visibility"] = {k: bool(vis[k]) for k in ("library", "home", "shared") if k in vis}
     r["draft"] = bool(r.get("draft", False))
+    from . import seasons
+    r["season"] = seasons.normalize(r.get("season"))
     a = r.get("arr") or {}
     r["arr"] = {"add_missing": bool(a.get("add_missing"))}
     try:
@@ -209,6 +211,14 @@ def run_collection(cid: int, backend: Backend) -> dict:
             raise RuleError("Collection not found.")
         try:
             rule = normalize(row["rule"])
+            from . import seasons
+            if not seasons.in_season(rule["season"]):
+                result = _off_season(rule, backend)
+                db.record_run(cid, result["status"], result["message"])
+                return result
+            if rule["season"]["enabled"] and rule["season"]["pin"]:
+                # in season: pin it to Home screens (and Friends' Home)
+                rule["visibility"] = {**rule["visibility"], "home": True, "shared": True}
             res = resolve(rule, backend, settings_dict())
             if res.warnings and not res.items:
                 result = {"status": "error", "message": "; ".join(res.warnings)}
@@ -248,13 +258,49 @@ def position_sort_title(position: int, name: str) -> str:
     return f"!{position:03d} {name}"
 
 
+def _off_season(rule: dict, backend: Backend) -> dict:
+    """Out of season: hide, remove or leave the collection, as the rule says."""
+    from . import seasons
+    s = rule["season"]
+    back = seasons.next_start(s)
+    when = f"back {back.strftime('%b')} {back.day}" if back else "out of season"
+    action = s["outside"]
+    try:
+        if action == "delete":
+            note = "removed from Plex" if backend.delete_collection(rule["library"], rule["name"]) else None
+        elif action == "hide":
+            hidden = backend.set_visibility(rule["library"], rule["name"],
+                                            {"library": False, "home": False, "shared": False})
+            note = "hidden from Home" if hidden else None
+        else:
+            note = "left as is"
+    except Exception as e:
+        log.warning("Off-season step failed: %s", e)
+        return {"status": "error", "message": f"Off season, but couldn't update Plex: {e}"}
+    span = seasons.describe(s)
+    msg = f"Off season ({span}): {note}, {when}" if note else f"Waiting for its season ({span})"
+    return {"status": "offseason", "message": msg}
+
+
 def due_collections(now: Optional[float] = None) -> list[int]:
+    from . import seasons
     now = now or time.time()
     out = []
     for row in db.list_collections():
         rule = row["rule"]
+        if not rule.get("enabled", True) or rule.get("draft"):
+            continue
+        season = rule.get("season") or {}
+        if season.get("enabled"):
+            live = seasons.in_season(season)
+            was_off = row["last_status"] == "offseason"
+            if row["last_run"] is not None and live == was_off:
+                out.append(row["id"])  # season just started or ended: act today
+                continue
+            if not live:
+                continue  # stays off; nothing to rebuild
         interval = SCHEDULES.get(rule.get("schedule", "daily"))
-        if not rule.get("enabled", True) or rule.get("draft") or interval is None:
+        if interval is None:
             continue
         if row["last_run"] is None or now - row["last_run"] >= interval - 60:
             out.append(row["id"])

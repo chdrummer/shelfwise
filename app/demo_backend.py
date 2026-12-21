@@ -65,6 +65,7 @@ class DemoBackend(Backend):
         self._collections: dict = {}  # (lib, title) -> list of keys
         self._sort_titles: dict = {}
         self._posters: dict = {}
+        self._visibility: dict = {}
 
     def server_name(self) -> str:
         return "Demo Server"
@@ -94,6 +95,9 @@ class DemoBackend(Backend):
             added, removed = len(new) - len(have), 0
         created = (str(lib_key), title) not in self._collections
         self._collections[(str(lib_key), title)] = new
+        vis = rule.get("visibility") or {}
+        if vis:
+            self._visibility[(str(lib_key), title)] = {**self._visibility.get((str(lib_key), title), {}), **vis}
         verb = "Created" if created else "Updated"
         return {"status": "ok", "message": f"{verb}: {len(new)} items (+{added} / -{removed})",
                 "added": added, "removed": removed, "total": len(new)}
@@ -102,6 +106,12 @@ class DemoBackend(Backend):
         if (str(lib_key), title) not in self._collections:
             return False
         self._sort_titles[(str(lib_key), title)] = sort_title
+        return True
+
+    def set_visibility(self, lib_key, title, vis):
+        if (str(lib_key), title) not in self._collections:
+            return False
+        self._visibility[(str(lib_key), title)] = dict(vis)
         return True
 
     def collection_thumb(self, lib_key, title):
@@ -153,7 +163,8 @@ class DemoBackend(Backend):
     def plex_collections(self, lib_key):
         return [{"title": t, "count": len(v), "smart": False, "managed": True,
                  "sort_title": self._sort_titles.get((lk, t), t),
-                 "has_poster": (lk, t) in self._posters}
+                 "has_poster": (lk, t) in self._posters,
+                 "visibility": self._visibility.get((lk, t), {})}
                 for (lk, t), v in self._collections.items() if lk == str(lib_key)]
 
     def external_sample(self, lib_key: str, source: dict) -> list[dict]:

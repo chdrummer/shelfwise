@@ -41,7 +41,7 @@ KNOWN_UNSUPPORTED = (
 )
 COSMETIC = ("url_poster", "file_poster", "url_background", "file_background", "tmdb_poster",
             "poster", "background", "label", "item_label", "item_overlay", "overlay",
-            "collection_mode", "delete_not_scheduled", "schedule", "run_again", "build_collection",
+            "collection_mode", "run_again", "build_collection",
             "minimum_items", "server_preroll", "missing_only_released", "show_missing", "save_report",
             "only_filter_missing", "radarr_add_missing", "sonarr_add_missing", "item_radarr_tag",
             "item_sonarr_tag", "delete_below_minimum", "item_assets", "ignore_ids",
@@ -258,6 +258,17 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
                     rule["sources"].append({"type": "mdblist", "url": v.get("url"), "limit": v.get("limit")})
                 else:
                     rule["sources"].append({"type": "mdblist", "url": v})
+        elif k == "schedule":
+            from .seasons import from_kometa_schedule
+            season, sched, more = from_kometa_schedule(val)
+            notes.extend(more)
+            if season:
+                rule["season"] = {**rule.get("season", {}), **season}
+            if sched:
+                rule["schedule"] = sched
+        elif k == "delete_not_scheduled":
+            if _bool(val):
+                rule.setdefault("season", {})["outside"] = "delete"
         elif k in ("radarr_add_missing", "sonarr_add_missing"):
             if _bool(val):
                 rule["arr"] = {"add_missing": True, "max": 10}

@@ -88,6 +88,18 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
         ],
     })
 
+    from .seasons import PRESETS
+    out.append({
+        "id": "seasonal", "title": "Seasonal",
+        "description": "Halloween, Christmas and more. Each shows up on Home only during its season.",
+        "needs": None if has_tmdb else "Add a TMDB API key in Settings to use this pack.",
+        "rules": [_rule(lib, f"{p['name']} {noun}" if is_movie else p["name"],
+                        [{"type": "tmdb", "list": "keyword", "id": p["keyword"], "limit": 200}],
+                        sort="rating_desc",
+                        season={"enabled": True, "start": p["start"], "end": p["end"], "outside": "hide", "pin": True})
+                  for p in PRESETS],
+    })
+
     has_trakt = backend.demo or bool(settings.get("trakt_client_id"))
     out.append({
         "id": "trakt", "title": "Trakt charts",
@@ -107,4 +119,5 @@ KOMETA_DEFAULTS = {
     "genre": "genres", "decade": "decades", "studio": "studios", "network": "studios",
     "content_rating_us": "content_ratings", "content_rating_uk": "content_ratings",
     "content_rating_mal": "content_ratings", "basic": "essentials", "tmdb": "tmdb", "trakt": "trakt",
+    "seasonal": "seasonal",
 }

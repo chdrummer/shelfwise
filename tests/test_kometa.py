@@ -71,7 +71,7 @@ libraries:
 """
     res = parse_files([{"name": "config.yml", "content": cfg}])
     packs = {p["default"]: p["pack"] for p in res["packs"]}
-    assert packs == {"genre": "genres", "decade": "decades", "seasonal": None}
+    assert packs == {"genre": "genres", "decade": "decades", "seasonal": "seasonal"}
     assert res["file_refs"][0]["file"] == "config/Movies.yml"
 
 

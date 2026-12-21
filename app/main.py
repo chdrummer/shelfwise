@@ -15,7 +15,7 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import config, db, kometa_import, plex_auth, poster_service, posters, rules, starter_packs
+from . import config, db, kometa_import, plex_auth, poster_service, posters, rules, seasons, starter_packs
 from .backend import Backend
 from .demo_backend import DemoBackend
 from .media import FILTER_KEYS, SORTS
@@ -158,6 +158,8 @@ def meta():
             "keyword": "Movies with a TMDB keyword"},
         "trakt_charts": TRAKT_CHARTS,
         "filter_keys": FILTER_KEYS,
+        "season_presets": seasons.PRESETS,
+        "season_outside": seasons.OUTSIDE,
         "poster_styles": posters.STYLES,
         "poster_fonts": {k: v[2] for k, v in posters.FONTS.items()},
         "poster_palette": posters.PALETTE,
