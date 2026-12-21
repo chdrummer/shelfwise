@@ -121,6 +121,9 @@ def resolve(rule: dict, backend: Backend, settings: dict) -> Resolution:
             res.warnings.append(f"{label}: {e.__class__.__name__}: {e}")
             res.sources.append({"label": label, "found": 0, "missing": 0, "error": str(e)})
 
+    if len(rule["sources"]) > 1 and any(s["type"] == "plex" and not s.get("filters") for s in rule["sources"]):
+        res.warnings.append("“Your library” has no filters, so every title in the library is included. "
+                            "Add a filter to it or remove it.")
     items = list(seen.values())
     if rule["filters"]:
         items = [i for i in items if matches(i, rule["filters"])]

@@ -81,3 +81,12 @@ def test_arrange_order(client):
     plex = {c["title"]: c["sort_title"] for c in client.get("/api/libraries/1/plex-collections").json()}
     assert plex["Zeta"] == "!004 Zeta"
     assert client.post("/api/libraries/1/order", json={"ids": [99999]}).status_code == 400
+
+
+def test_whole_library_source_warns(client):
+    rule = {"name": "Mix", "library": "1", "sources": [{"type": "plex", "filters": {}},
+                                                       {"type": "tmdb", "list": "trending_week"}]}
+    p = client.post("/api/preview", json=rule).json()
+    assert any("no filters" in w for w in p["warnings"])
+    one = client.post("/api/preview", json={**rule, "sources": [rule["sources"][1]]}).json()
+    assert not any("no filters" in w for w in one["warnings"])

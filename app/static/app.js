@@ -738,7 +738,13 @@ async function viewEditor(id, params) {
       const body = $(".body", el);
       if (s.type === "plex") {
         s.filters = s.filters || {};
-        body.appendChild(filterForm(s.filters, opts, changed));
+        const warn = document.createElement("div");
+        warn.className = "warnings whole-lib";
+        warn.innerHTML = "No filters yet, so this adds <b>your whole library</b> on top of the other sources. Pick a filter, or remove this source.";
+        const syncWarn = () => warn.classList.toggle("hidden", !(rule.sources.length > 1 && !Object.keys(s.filters).length));
+        syncWarn();
+        body.appendChild(warn);
+        body.appendChild(filterForm(s.filters, opts, () => { syncWarn(); changed(); }));
       } else if (s.type === "tmdb") {
         const needsId = ["list", "collection", "keyword"].includes(s.list);
         body.innerHTML = `<div class="grid2"><label class="field"><span>Which list</span><select data-f="list">${Object.entries(m.tmdb_lists).map(([k, v]) => `<option value="${k}" ${s.list === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
@@ -807,6 +813,10 @@ async function viewEditor(id, params) {
   }
 
   $$("[data-add]").forEach((b) => (b.onclick = () => {
+    const only = rule.sources.length === 1 ? rule.sources[0] : null;
+    const untouched = only && only.type === "plex" && !Object.keys(only.filters || {}).length;
+    // The starting "whole library" source would swallow any list added next, so replace it.
+    if (untouched && b.dataset.add !== "plex") rule.sources = [];
     rule.sources.push(NEW_SOURCES[b.dataset.add].make());
     if (b.dataset.add !== "plex" && rule.sort === "title") { rule.sort = "source"; $("#f-sort").value = "source"; }
     renderSources(); changed();
