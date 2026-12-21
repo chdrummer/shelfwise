@@ -258,6 +258,9 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
                     rule["sources"].append({"type": "mdblist", "url": v.get("url"), "limit": v.get("limit")})
                 else:
                     rule["sources"].append({"type": "mdblist", "url": v})
+        elif k in ("radarr_add_missing", "sonarr_add_missing"):
+            if _bool(val):
+                rule["arr"] = {"add_missing": True, "max": 10}
         elif k == "filters" and isinstance(val, dict):
             rule["filters"] = _filters_from(val, notes)
         elif k == "sync_mode":

@@ -7,6 +7,7 @@ The easy way to build and manage Plex collections. No YAML required.
 - **Preview before anything changes.** Every collection shows its posters, what's new (+) and what will be removed (−), plus titles on a list that you don't own yet.
 - **Kometa import.** Paste or drop your Kometa / Plex Meta Manager files. Each collection is marked *ready*, *partly supported* or *not supported yet*, with notes on what was skipped. Imports arrive as drafts, and nothing is built until you preview it.
 - **Posters.** Make collection posters in one click: a mosaic of the collection's own posters, a spotlight with a blurred backdrop, a clean title card, official TMDB franchise artwork, or your own image. Pick a color (or let it match the posters) and a lettering style, see it live, and apply it to one collection or a whole library. Posters update by themselves when a collection's contents change.
+- **Radarr & Sonarr.** Titles on a TMDB, Trakt or MDBList source that you don't own can be sent to Radarr (movies) or Sonarr (shows): per collection on each build, with a cap per build, or with one button from the preview. Titles already there are skipped, and everything added gets a tag so it's easy to find.
 - **Arrange.** Drag collections into the order you want (arrows on phones). Shelfwise sets the sort titles in Plex for you.
 - **Keeps itself up to date.** Each collection rebuilds every 6 hours, daily, weekly or only when you click Build.
 - **Unraid-first.** One container, one port, one appdata folder, PUID/PGID 99/100 by default.
@@ -85,7 +86,8 @@ services:
 | `filters`, `sync_mode`, `summary`, `sort_title`, `collection_order`, `visible_library/home/shared` | collection options |
 | `templates` with `<<variables>>` | expanded |
 | `config.yml` `- default: genre / decade / studio / network / content_rating_* / basic / tmdb / trakt` | matching starter pack |
-| `imdb_*`, `letterboxd_*`, `anidb_*`, `mal_*`, `tautulli_*`, posters, overlays, labels, Radarr/Sonarr options | listed as "not supported yet" |
+| `radarr_add_missing`, `sonarr_add_missing` | "Send missing titles" turned on (10 per build) |
+| `imdb_*`, `letterboxd_*`, `anidb_*`, `mal_*`, `tautulli_*`, posters, overlays, labels, other Radarr/Sonarr options | listed as "not supported yet" |
 
 Shelfwise is happy to run alongside Kometa. If you keep using Kometa for overlays and metadata, just don't let both manage the same collection.
 
@@ -104,7 +106,6 @@ API docs: `http://localhost:8765/api/docs`.
 
 - Seasonal schedules (show "Halloween" only in October) and pinning to Home
 - IMDb and Letterboxd lists
-- "Missing" titles to Radarr/Sonarr
 - Overlays
 
 ## License

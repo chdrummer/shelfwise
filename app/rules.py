@@ -59,6 +59,15 @@ def normalize(rule: dict) -> dict:
     vis = r.get("visibility") or {}
     r["visibility"] = {k: bool(vis[k]) for k in ("library", "home", "shared") if k in vis}
     r["draft"] = bool(r.get("draft", False))
+    a = r.get("arr") or {}
+    r["arr"] = {"add_missing": bool(a.get("add_missing"))}
+    try:
+        r["arr"]["max"] = max(1, min(200, int(a.get("max") or 10)))
+    except (TypeError, ValueError):
+        r["arr"]["max"] = 10
+    for k in ("quality_profile_id", "root_folder"):
+        if a.get(k) not in (None, ""):
+            r["arr"][k] = a[k]
     p = r.get("poster") or {}
     r["poster"] = {k: p[k] for k in ("style", "color", "font", "text", "subtitle", "upload_id", "show_title")
                    if p.get(k) not in (None, "")}
@@ -207,6 +216,14 @@ def run_collection(cid: int, backend: Backend) -> dict:
                 result = backend.apply(rule["library"], rule["name"], res.items, rule)
                 if res.warnings:
                     result["message"] += " (warnings: " + "; ".join(res.warnings) + ")"
+                if result.get("status") == "ok" and rule["arr"]["add_missing"] and res.missing:
+                    from . import arr
+                    lib = backend.library(rule["library"])
+                    try:
+                        sent = arr.add_missing(lib.type if lib else "movie", res.missing, rule["arr"])
+                        result["message"] += f", {arr.summary(sent)}"
+                    except arr.ArrError as e:
+                        result["message"] += f" ({e})"
                 if result.get("status") == "ok":
                     from . import poster_service
                     try:

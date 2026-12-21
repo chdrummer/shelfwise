@@ -113,6 +113,11 @@ def healthz():
     return {"ok": True}
 
 
+def _arr_ok(service: str) -> bool:
+    from . import arr
+    return arr.configured(service)
+
+
 @app.get("/api/status")
 def status():
     b = backend(required=False)
@@ -136,6 +141,8 @@ def status():
         "has_tmdb": bool(db.get_setting("tmdb_key")),
         "has_trakt": bool(db.get_setting("trakt_client_id")),
         "has_mdblist": bool(db.get_setting("mdblist_key")),
+        "has_radarr": _arr_ok("radarr"),
+        "has_sonarr": _arr_ok("sonarr"),
         "collections": len(db.list_collections()),
     }
 
@@ -276,6 +283,57 @@ def test_settings(body: dict = Body(...)):
         return {"ok": True, "message": external.test_service(service, key)}
     except external.SourceError as e:
         return {"ok": False, "message": str(e)}
+
+
+@app.get("/api/arr/settings")
+def arr_settings():
+    from . import arr
+    return {s: arr.public_settings(s) for s in arr.SERVICES} | {
+        "sonarr_monitor": arr.SONARR_MONITOR, "radarr_availability": arr.RADARR_AVAILABILITY}
+
+
+@app.post("/api/arr/settings")
+def arr_save(body: dict = Body(...)):
+    from . import arr
+    service = body.get("service")
+    if service not in arr.SERVICES:
+        raise HTTPException(400, "Unknown service.")
+    return arr.save_settings(service, body.get("values") or {})
+
+
+@app.post("/api/arr/test")
+def arr_test(body: dict = Body(...)):
+    from . import arr
+    service = body.get("service")
+    if service not in arr.SERVICES:
+        raise HTTPException(400, "Unknown service.")
+    try:
+        return arr.test(service, body.get("url", ""), body.get("api_key", ""))
+    except arr.ArrError as e:
+        return {"ok": False, "message": str(e)}
+
+
+@app.post("/api/arr/send")
+def arr_send(body: dict = Body(...)):
+    """Send a collection's missing titles to Radarr/Sonarr now (the editor's preview button)."""
+    from . import arr
+    rule = rules.normalize(body.get("rule") or {})
+    b = backend()
+    lib = b.library(rule["library"])
+    res = rules.resolve_cached(rule, b, rules.settings_dict())
+    rows = res.missing
+    only = body.get("only")
+    if only:
+        want = {str(x) for x in only}
+        rows = [r for r in rows if str(r.get("tmdb") or r.get("imdb") or r.get("tvdb")) in want]
+    if not rows:
+        raise HTTPException(400, "This collection has no missing titles to send.")
+    opts = {**rule["arr"], "max": int(body.get("max") or len(rows))}
+    try:
+        out = arr.add_missing(lib.type if lib else "movie", rows, opts)
+    except arr.ArrError as e:
+        raise HTTPException(400, str(e))
+    return {**out, "message": arr.summary(out)}
 
 
 @app.get("/api/mdblist/lists")

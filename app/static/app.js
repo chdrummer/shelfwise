@@ -449,7 +449,7 @@ function filterForm(f, opts, onChange, { compact = false } = {}) {
 // ---------------------------------------------------------------------------
 // preview rendering
 // ---------------------------------------------------------------------------
-function renderPreview(el, p) {
+function renderPreview(el, p, rule = null) {
   const added = new Set(p.exists ? p.added_keys : []);
   const diff = p.exists
     ? `${p.to_add ? `<span class="badge good">+${p.to_add} new</span>` : ""}${p.to_remove ? `<span class="badge bad">−${p.to_remove} removed</span>` : ""}${!p.to_add && !p.to_remove ? '<span class="badge">no changes</span>' : ""}`
@@ -462,7 +462,10 @@ function renderPreview(el, p) {
         <img class="img" loading="lazy" src="${img(i.thumb)}" alt="" onerror="this.style.visibility='hidden'"><div class="t">${esc(i.title)}${i.year ? ` <span class="muted">${i.year}</span>` : ""}</div></div>`).join("")}</div>`
       : `<div class="pv-placeholder">Nothing matches yet. Try loosening the filters.</div>`}
     ${p.missing_count ? `<details style="margin-top:14px"><summary class="muted">${p.missing_count} titles on the list that you don't have</summary>
+      ${rule && arrReady(libService(rule.library)) ? `<button class="send-missing" style="margin:10px 0 4px">Send ${p.missing_count} to ${ARR_NAME[libService(rule.library)]}</button>` : ""}
       <ul class="missing-list">${p.missing.map((m) => `<li>${esc(m.title)}${m.year ? ` (${m.year})` : ""}</li>`).join("")}</ul></details>` : ""}`;
+  const send = el.querySelector(".send-missing");
+  if (send) send.onclick = () => sendMissing(rule, p.missing_count);
 }
 
 async function peekRule(rule) {
@@ -576,6 +579,118 @@ async function postersModal() {
 }
 
 // ---------------------------------------------------------------------------
+// Radarr / Sonarr
+// ---------------------------------------------------------------------------
+const ARR_NAME = { radarr: "Radarr", sonarr: "Sonarr" };
+const libService = (libKey) => (S.libs.find((l) => l.key === libKey)?.type === "show" ? "sonarr" : "radarr");
+const arrReady = (svc) => !!S.status[svc === "sonarr" ? "has_sonarr" : "has_radarr"];
+
+async function arrSettings() {
+  const all = await api("GET", "/api/arr/settings");
+  $$(".arr-block").forEach((box) => {
+    const svc = box.dataset.svc, cur = all[svc], name = ARR_NAME[svc];
+    const port = svc === "radarr" ? 7878 : 8989;
+    box.innerHTML = `
+      <div class="row" style="margin-bottom:8px"><h3 style="margin:0">${name}</h3>${cur.configured ? '<span class="badge good">ready</span>' : '<span class="badge">not set up</span>'}</div>
+      <div class="grid2">
+        <label class="field"><span>Address</span><input type="url" data-v="url" value="${esc(cur.url)}" placeholder="http://192.168.1.10:${port}"></label>
+        <div class="field"><span class="small muted" style="display:block;margin-bottom:4px">API key (${name} › Settings › General)</span>
+          <div class="key-row"><input type="password" data-v="api_key" value="${esc(cur.api_key)}" autocomplete="off"><button type="button" data-arrtest>Test</button></div></div>
+      </div>
+      <div class="test-result small" data-result></div>
+      <div class="arr-opts stack hidden" data-opts></div>
+      <div class="row end" style="margin-top:10px"><button class="primary" data-save>Save ${name}</button></div>`;
+    const result = $("[data-result]", box), optsBox = $("[data-opts]", box);
+    const drawOpts = (t) => {
+      const sel = (v, list, key, label) => list.map((x) => `<option value="${esc(x[key])}" ${String(v) === String(x[key]) ? "selected" : ""}>${esc(x[label])}</option>`).join("");
+      optsBox.innerHTML = `
+        <div class="grid2">
+          <label class="field"><span>Quality profile</span><select data-v="quality_profile_id"><option value="">Choose…</option>${sel(cur.quality_profile_id, t.quality_profiles, "id", "name")}</select></label>
+          <label class="field"><span>Root folder</span><select data-v="root_folder"><option value="">Choose…</option>${sel(cur.root_folder, t.root_folders, "path", "path")}</select></label>
+          ${svc === "radarr"
+            ? `<label class="field"><span>Minimum availability</span><select data-v="minimum_availability">${Object.entries(all.radarr_availability).map(([k, v]) => `<option value="${k}" ${cur.minimum_availability === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>`
+            : `<label class="field"><span>Monitor</span><select data-v="monitor">${Object.entries(all.sonarr_monitor).map(([k, v]) => `<option value="${k}" ${cur.monitor === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+               ${t.language_profiles.length ? `<label class="field"><span>Language profile</span><select data-v="language_profile_id">${sel(cur.language_profile_id, t.language_profiles, "id", "name")}</select></label>` : ""}`}
+          <label class="field"><span>Tag added titles with</span><input type="text" data-v="tag" value="${esc(cur.tag || "")}" placeholder="shelfwise"></label>
+        </div>
+        <div class="row">
+          <label class="check"><input type="checkbox" data-v="search" ${cur.search ? "checked" : ""}> Start searching right away</label>
+          ${svc === "sonarr" ? `<label class="check"><input type="checkbox" data-v="season_folder" ${cur.season_folder ? "checked" : ""}> Season folders</label>` : ""}
+        </div>`;
+      optsBox.classList.remove("hidden");
+    };
+    const runTest = async (quiet) => {
+      result.className = "test-result small muted"; result.innerHTML = '<span class="spinner small-spin"></span> Connecting…';
+      try {
+        const t = await api("POST", "/api/arr/test", { service: svc, url: $('[data-v="url"]', box).value, api_key: $('[data-v="api_key"]', box).value });
+        if (!t.ok) throw new Error(t.message);
+        result.className = "test-result small ok"; result.textContent = "✓ " + t.message + (quiet ? "" : " Pick the defaults below, then save.");
+        drawOpts(t);
+      } catch (e) { result.className = "test-result small bad"; result.textContent = "✗ " + e.message; }
+    };
+    $("[data-arrtest]", box).onclick = () => runTest(false);
+    $("[data-save]", box).onclick = async (e) => {
+      const values = {};
+      $$("[data-v]", box).forEach((i) => {
+        const k = i.dataset.v;
+        values[k] = i.type === "checkbox" ? i.checked : (k.endsWith("_id") ? (i.value ? Number(i.value) : null) : i.value);
+      });
+      e.target.disabled = true;
+      try { await api("POST", "/api/arr/settings", { service: svc, values }); await refreshStatus(); toast(`${name} saved`); arrSettings(); }
+      catch (err) { toast(err.message, true); e.target.disabled = false; }
+    };
+    if (cur.url && cur.api_key) runTest(true);
+  });
+}
+
+function arrEditor(box, rule) {
+  const svc = libService(rule.library), name = ARR_NAME[svc];
+  rule.arr = rule.arr || { add_missing: false, max: 10 };
+  if (!arrReady(svc)) {
+    box.innerHTML = `<p class="small muted" style="margin:0">Connect ${name} in <a href="#/settings">Settings</a> to send titles your library is missing.</p>`;
+    return;
+  }
+  box.innerHTML = `
+    <label class="check"><input type="checkbox" data-a="add_missing" ${rule.arr.add_missing ? "checked" : ""}> Send missing titles to ${name} each time this builds</label>
+    <div class="arr-more ${rule.arr.add_missing ? "" : "hidden"}" style="margin-top:12px">
+      <div class="grid3">
+        <label class="field"><span>At most, per build</span><input type="number" min="1" max="200" data-a="max" value="${rule.arr.max || 10}"></label>
+        <label class="field"><span>Quality profile</span><select data-a="quality_profile_id"><option value="">Default</option></select></label>
+        <label class="field"><span>Root folder</span><select data-a="root_folder"><option value="">Default</option></select></label>
+      </div>
+    </div>
+    <p class="small muted" style="margin:10px 0 0">Only titles from TMDB, Trakt or MDBList sources can be missing. Anything already in ${name} is skipped.</p>`;
+  let loaded = false;
+  const loadChoices = async () => {
+    if (loaded) return; loaded = true;
+    try {
+      const t = await api("POST", "/api/arr/test", { service: svc });
+      if (!t.ok) return;
+      const fill = (sel, list, key, label, cur) => { sel.innerHTML += list.map((x) => `<option value="${esc(x[key])}" ${String(cur) === String(x[key]) ? "selected" : ""}>${esc(x[label])}</option>`).join(""); };
+      fill($('[data-a="quality_profile_id"]', box), t.quality_profiles, "id", "name", rule.arr.quality_profile_id);
+      fill($('[data-a="root_folder"]', box), t.root_folders, "path", "path", rule.arr.root_folder);
+    } catch (_) { /* defaults still work */ }
+  };
+  if (rule.arr.add_missing) loadChoices();
+  $$("[data-a]", box).forEach((i) => i.addEventListener("change", () => {
+    const k = i.dataset.a;
+    if (k === "add_missing") { rule.arr.add_missing = i.checked; $(".arr-more", box).classList.toggle("hidden", !i.checked); if (i.checked) loadChoices(); }
+    else if (k === "max") rule.arr.max = parseInt(i.value, 10) || 10;
+    else if (k === "quality_profile_id") { if (i.value) rule.arr.quality_profile_id = Number(i.value); else delete rule.arr.quality_profile_id; }
+    else { if (i.value) rule.arr[k] = i.value; else delete rule.arr[k]; }
+  }));
+}
+
+async function sendMissing(rule, count) {
+  const svc = libService(rule.library), name = ARR_NAME[svc];
+  const ok = await confirmBox(`Send ${count} title${count === 1 ? "" : "s"} to ${name}?`,
+    `${name} adds anything it doesn't already have, using your default quality profile and folder${rule.arr && (rule.arr.quality_profile_id || rule.arr.root_folder) ? " (or this collection's choices)" : ""}. If searching is on in Settings, downloads may start right away.`, "Send");
+  if (!ok) return;
+  try { const r = await api("POST", "/api/arr/send", { rule, max: count }); toast(r.message[0].toUpperCase() + r.message.slice(1), !!r.failed.length); }
+  catch (e) { toast(e.message, true); }
+}
+
+// ---------------------------------------------------------------------------
 // MDBList source picker
 // ---------------------------------------------------------------------------
 function mdbSource(body, s, rule, onPick) {
@@ -670,6 +785,7 @@ async function viewEditor(id, params) {
         </div>
         <div class="card"><h3>What goes in it</h3><p class="small muted">Items from every source are combined.</p><div id="sources"></div>
           <div class="add-source">${Object.entries(NEW_SOURCES).map(([k, v]) => `<button type="button" data-add="${k}">+ ${v.label}<small>${v.hint}</small></button>`).join("")}</div></div>
+        <div class="card"><h3>Missing titles</h3><div id="arr-ui"></div></div>
         <div class="card stack"><h3>Fine-tune</h3>
           <div class="grid2">
             <label class="field"><span>Order</span><select id="f-sort">${Object.entries(m.sorts).map(([k, v]) => `<option value="${k}" ${rule.sort === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
@@ -717,7 +833,7 @@ async function viewEditor(id, params) {
     try {
       const p = await api("POST", "/api/preview", rule);
       if (n !== seq) return;
-      renderPreview(el, p);
+      renderPreview(el, p, rule);
       const pc = $("#pv-count"); if (pc) pc.textContent = `(${p.total})`;
     } catch (e) { if (n === seq) el.innerHTML = `<div class="warnings">${esc(e.message)}</div>`; }
     el.style.opacity = "1";
@@ -824,6 +940,7 @@ async function viewEditor(id, params) {
   $("#f-name").onchange = changed;
   if ($("#f-lib")) $("#f-lib").onchange = async (e) => {
     rule.library = e.target.value; opts = S.options[rule.library] || blankOpts;
+    arrEditor($("#arr-ui"), rule);
     renderSources(); renderPostFilters();
     opts = await libOptions(rule.library);
     rule.sources.forEach((s) => { if (s.type === "items") { s.keys = []; s.titles = {}; } });
@@ -842,6 +959,7 @@ async function viewEditor(id, params) {
   }));
   $("#pv-btn").onclick = runPreview;
   posterChanged = posterEditor($("#poster-ui"), rule, () => rule);
+  arrEditor($("#arr-ui"), rule);
   $("#jump-pv").onclick = () => $(".preview-pane").scrollIntoView({ behavior: "smooth" });
 
   async function save(build) {
@@ -1105,12 +1223,18 @@ async function viewSettings() {
       <p class="small muted" style="margin:0">Test checks the key as typed, so you can try it before saving.</p>
       <div class="row end"><button class="primary" id="s-save">Save</button></div>
     </div>
+    <div class="card stack" id="arr-card"><h3>Radarr &amp; Sonarr</h3>
+      <p class="small muted" style="margin:0">Send titles a collection's lists have but your library doesn't. Nothing is sent unless you turn it on for a collection, or press Send in a preview.</p>
+      <div class="arr-block" data-svc="radarr"></div>
+      <div class="arr-block" data-svc="sonarr"></div>
+    </div>
     <div class="card"><h3>Recent builds</h3>
       ${runs.length ? `<table class="runs">${runs.map((r) => `<tr><td class="muted" style="white-space:nowrap">${ago(r.started)}</td><td>${esc(r.name)}</td>
         <td class="status-line ${r.status}">${esc(r.message)}</td></tr>`).join("")}</table>` : '<p class="muted">Nothing built yet.</p>'}
     </div>
     <p class="small muted">${esc(APP())} ${esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
   wireKeyTests(app);
+  arrSettings();
   $("#s-save").onclick = async () => {
     await api("POST", "/api/settings", { tmdb_key: $("#s-tmdb").value, trakt_client_id: $("#s-trakt").value, mdblist_key: $("#s-mdb").value });
     await refreshStatus(); toast("Saved"); viewSettings();
