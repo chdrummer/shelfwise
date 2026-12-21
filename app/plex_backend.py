@@ -46,6 +46,7 @@ def _to_item(p) -> Item:
         watched=watched,
         actors=[t.tag for t in (getattr(p, "roles", None) or [])],
         directors=[t.tag for t in (getattr(p, "directors", None) or [])],
+        released=(lambda d: d.strftime("%Y-%m-%d") if d else None)(getattr(p, "originallyAvailableAt", None)),
     )
 
 
@@ -73,6 +74,7 @@ def _json_item(m: dict) -> Item:
         rating=float(rating) if rating is not None else None,
         added_at=float(m["addedAt"]) if m.get("addedAt") else None, watched=watched,
         actors=_tags(m, "Role"), directors=_tags(m, "Director"),
+        released=m.get("originallyAvailableAt"),
     )
 
 
@@ -112,6 +114,8 @@ def plex_filters(f: dict) -> dict:
         parts.append({"audienceRating>>=": float(f["min_rating"])})
     if f.get("title_contains"):
         parts.append({"title": str(f["title_contains"])})
+    if f.get("audio_language"):
+        parts.append({"audioLanguage": _as_list(f["audio_language"])})
     if not parts:
         return {}
     return {"and": parts}
@@ -268,6 +272,13 @@ class PlexBackend(Backend):
 
         if rule.get("sort"):
             self._set_order(col, want)
+
+        mode = {"default": -1, "hide": 0, "hide_items": 1, "show_items": 2}.get(rule.get("collection_mode") or "")
+        if mode is not None and getattr(col, "collectionMode", None) != mode:
+            try:
+                col.modeUpdate({-1: "default", 0: "hide", 1: "hideItems", 2: "showItems"}[mode])
+            except Exception as e:
+                log.warning("Could not set collection mode: %s", e)
 
         vis = rule.get("visibility") or {}
         if any(k in vis for k in ("library", "home", "shared")):

@@ -70,6 +70,10 @@ def normalize(rule: dict) -> dict:
     for k in ("quality_profile_id", "root_folder"):
         if a.get(k) not in (None, ""):
             r["arr"][k] = a[k]
+    if a.get("search") is not None:
+        r["arr"]["search"] = bool(a["search"])
+    r["collection_mode"] = r.get("collection_mode") if r.get("collection_mode") in (
+        "hide", "hide_items", "show_items", "default") else None
     p = r.get("poster") or {}
     r["poster"] = {k: p[k] for k in ("style", "color", "font", "text", "subtitle", "upload_id", "show_title")
                    if p.get(k) not in (None, "")}

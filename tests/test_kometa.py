@@ -51,12 +51,12 @@ def test_parse_collections():
     a24 = c["A24"]
     assert a24["status"] == "ready", a24["notes"]
     assert a24["rule"]["sources"][0]["filters"] == {"studio": ["A24"]}
-    assert a24["rule"]["sort"] == "year_asc"
+    assert a24["rule"]["sort"] == "release_asc"
     assert c["MCU"]["rule"]["sources"] == [{"type": "tmdb", "list": "collection", "id": "131292"}]
     assert c["IMDb"]["status"] == "unsupported"
-    assert c["Mixed"]["status"] == "partial"
+    assert c["Mixed"]["status"] == "ready"  # a poster file alone is just a note
     assert len(c["Any"]["rule"]["sources"]) == 2  # union of two decades
-    assert res["summary"] == {"ready": 4, "partial": 1, "unsupported": 1}
+    assert res["summary"] == {"ready": 5, "partial": 0, "unsupported": 1}
 
 
 def test_config_defaults():
@@ -83,3 +83,43 @@ def test_bad_yaml():
 def test_year_range():
     c = convert_collection("x", {"plex_search": {"all": {"year.gte": 1990, "year.lte": 1999}}}, {})
     assert c["rule"]["sources"][0]["filters"] == {"year_min": 1990, "year_max": 1999}
+
+
+def test_optional_template_vars_and_collection_level_vars():
+    yaml_text = """
+templates:
+  t:
+    sort_title: "+010_<<num>>_<<collection_name>>"
+    collection_mode: hide
+    trakt_list:
+      - <<extra_1>>
+      - <<extra_2>>
+    optional:
+      - extra_1
+      - extra_2
+    mdblist_list:
+      url: https://mdblist.com/lists/<<u>>/<<l>>/
+collections:
+  Popular:
+    template: {name: t, num: "6", u: someone, l: popular}
+    sort_title: "+010_<<num>>_<<collection_name>>"
+    limit: 250
+    radarr_add_missing: true
+    radarr_search: true
+  Random:
+    smart_filter:
+      any:
+        audio_language: English, english
+      limit: 250
+      sort_by: random
+"""
+    res = parse_files([{"name": "s.yml", "content": yaml_text}])
+    c = {x["name"]: x for x in res["collections"]}
+    r = c["Popular"]["rule"]
+    assert r["sources"] == [{"type": "mdblist", "url": "https://mdblist.com/lists/someone/popular/", "limit": None}]
+    assert r["sort_title"] == "+010_6_Popular" and r["limit"] == 250 and r["collection_mode"] == "hide"
+    assert r["arr"] == {"add_missing": True, "max": 10, "search": True}
+    assert c["Popular"]["status"] == "ready", c["Popular"]["notes"]
+    rr = c["Random"]["rule"]
+    assert rr["sources"] == [{"type": "plex", "filters": {"audio_language": ["English", "english"]}}]
+    assert rr["sort"] == "random" and rr["limit"] == 250

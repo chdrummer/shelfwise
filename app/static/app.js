@@ -103,6 +103,7 @@ function sourceLabel(s) {
     if (f.added_within_days) bits.push(`added ≤${f.added_within_days}d`);
     if (f.min_rating) bits.push(`★ ${f.min_rating}+`);
     if (f.title_contains) bits.push(`“${f.title_contains}”`);
+    if (f.audio_language) bits.push(`${[].concat(f.audio_language)[0]} audio`);
     return "Library" + (bits.length ? ": " + bits.join(", ") : ": everything");
   }
   if (s.type === "tmdb") {
@@ -429,7 +430,8 @@ function filterForm(f, opts, onChange, { compact = false } = {}) {
       <label class="field"><span>Studio</span><input type="text" data-k="studio" list="dl-studios" value="${esc([].concat(f.studio || []).join(", "))}" placeholder="e.g. A24"></label>
       <label class="field"><span>Watched?</span><select data-k="watch"><option value="">Doesn't matter</option><option value="unwatched" ${watch === "unwatched" ? "selected" : ""}>Unwatched only</option><option value="watched" ${watch === "watched" ? "selected" : ""}>Watched only</option></select></label>
       ${compact ? "" : `<label class="field"><span>Actor</span><input type="text" data-k="actor" value="${esc([].concat(f.actor || []).join(", "))}" placeholder="Name, or several separated by commas"></label>
-      <label class="field"><span>Director</span><input type="text" data-k="director" value="${esc([].concat(f.director || []).join(", "))}"></label>`}
+      <label class="field"><span>Director</span><input type="text" data-k="director" value="${esc([].concat(f.director || []).join(", "))}"></label>
+      <label class="field"><span>Audio language</span><input type="text" data-k="audio_language" value="${esc([].concat(f.audio_language || []).join(", "))}" placeholder="e.g. English"></label>`}
       <label class="field"><span>Minimum rating (0–10)</span><input type="number" step="0.5" min="0" max="10" data-k="min_rating" value="${esc(f.min_rating || "")}" placeholder="e.g. 7"></label>
       <label class="field"><span>Added to Plex</span><select data-k="added_within_days"><option value="">Any time</option>${[7, 14, 30, 90, 180, 365].map((d) => `<option value="${d}" ${String(f.added_within_days) === String(d) ? "selected" : ""}>In the last ${d} days</option>`).join("")}</select></label>
       ${ratings.length ? `<div class="wide"><span class="small muted">Content rating</span><div class="chips" data-k="content_rating">${ratings.map((r) => `<button type="button" class="chip ${sel(f.content_rating, r.name) ? "on" : ""}" data-v="${esc(r.name)}">${esc(r.name)}</button>`).join("")}</div></div>` : ""}
@@ -452,7 +454,7 @@ function filterForm(f, opts, onChange, { compact = false } = {}) {
       const k = el.dataset.k, v = el.value.trim();
       if (k === "watch") { delete f.unwatched; delete f.watched; if (v) f[v] = true; }
       else if (!v) delete f[k];
-      else if (["studio", "actor", "director"].includes(k)) f[k] = list(v);
+      else if (["studio", "actor", "director", "audio_language"].includes(k)) f[k] = list(v);
       else if (["decade", "year_min", "year_max", "added_within_days"].includes(k)) f[k] = parseInt(v, 10);
       else if (k === "min_rating") f[k] = parseFloat(v);
       else f[k] = v;
@@ -878,6 +880,9 @@ async function viewEditor(id, params) {
         <div class="card stack"><h3>How it shows in Plex</h3>
           <label class="field"><span>Description</span><input type="text" id="f-summary" value="${esc(rule.summary)}" placeholder="Optional"></label>
           <label class="field"><span>Sort title (controls where it sits in the list)</span><input type="text" id="f-sorttitle" value="${esc(rule.sort_title)}" placeholder="Optional. Easier: use Arrange on the Collections page"></label>
+          <label class="field"><span>In the library</span><select id="f-cmode">
+            ${[["", "Leave Plex's setting"], ["default", "Library default"], ["hide", "Hide the collection (show its titles)"], ["hide_items", "Show the collection instead of its titles"], ["show_items", "Show the collection and its titles"]]
+              .map(([k, v]) => `<option value="${k}" ${(rule.collection_mode || "") === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
           <div><span class="small muted">Show on</span><div class="row" style="margin-top:4px">
             ${[["library", "Library recommended"], ["home", "My Home"], ["shared", "Friends' Home"]].map(([k, l]) => `
               <label class="check"><input type="checkbox" data-vis="${k}" ${rule.visibility[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
@@ -1031,6 +1036,7 @@ async function viewEditor(id, params) {
   $("#f-mode").onchange = (e) => { rule.mode = e.target.value; changed(); };
   $("#f-summary").oninput = (e) => (rule.summary = e.target.value);
   $("#f-sorttitle").oninput = (e) => (rule.sort_title = e.target.value);
+  $("#f-cmode").onchange = (e) => (rule.collection_mode = e.target.value || null);
   $("#f-sched").onchange = (e) => (rule.schedule = e.target.value);
   $("#f-enabled").onchange = (e) => (rule.enabled = e.target.checked);
   seasonEditor($("#season-ui"), rule);

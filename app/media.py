@@ -10,13 +10,15 @@ from typing import Optional
 FILTER_KEYS = [
     "genres", "genre_mode", "year_min", "year_max", "decade", "studio", "actor",
     "director", "content_rating", "unwatched", "watched", "added_within_days",
-    "min_rating", "title_contains",
+    "min_rating", "title_contains", "audio_language",
 ]
 
 SORTS = {
     "title": "Title (A–Z)",
     "year_desc": "Newest release first",
     "year_asc": "Oldest release first",
+    "release_desc": "Newest release date first",
+    "release_asc": "Oldest release date first",
     "added_desc": "Recently added first",
     "rating_desc": "Highest rated first",
     "random": "Random",
@@ -52,6 +54,7 @@ class Item:
     watched: bool = False
     actors: list = field(default_factory=list)
     directors: list = field(default_factory=list)
+    released: Optional[str] = None     # "YYYY-MM-DD"
 
     def card(self) -> dict:
         return {"key": self.key, "title": self.title, "year": self.year,
@@ -123,6 +126,7 @@ def matches(item: Item, f: dict, now: Optional[float] = None) -> bool:
         return False
     if f.get("title_contains") and str(f["title_contains"]).lower() not in item.title.lower():
         return False
+    # audio_language needs media details only Plex has; it is applied by Plex's own search.
     return True
 
 
@@ -135,6 +139,9 @@ def sort_items(items: list, sort: Optional[str], seed: Optional[str] = None) -> 
         return sorted(items, key=lambda i: i.year or 0, reverse=True)
     if sort == "year_asc":
         return sorted(items, key=lambda i: i.year or 9999)
+    if sort in ("release_desc", "release_asc"):
+        key = lambda i: i.released or (f"{i.year}-12-31" if i.year else "")
+        return sorted(items, key=key, reverse=sort == "release_desc")
     if sort == "added_desc":
         return sorted(items, key=lambda i: i.added_at or 0, reverse=True)
     if sort == "rating_desc":

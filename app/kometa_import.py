@@ -28,20 +28,20 @@ TRAKT_CHARTS = {
     "trakt_anticipated": "anticipated",
 }
 SORT_MAP = {
-    "title.asc": "title", "title": "title", "release.desc": "year_desc", "year.desc": "year_desc",
-    "release.asc": "year_asc", "year.asc": "year_asc", "added.desc": "added_desc",
+    "title.asc": "title", "title": "title", "release.desc": "release_desc", "year.desc": "year_desc",
+    "release.asc": "release_asc", "year.asc": "year_asc", "added.desc": "added_desc",
     "audience_rating.desc": "rating_desc", "critic_rating.desc": "rating_desc",
     "user_rating.desc": "rating_desc", "random": "random",
 }
-ORDER_MAP = {"release": "year_asc", "alpha": "title", "custom": "source"}
+ORDER_MAP = {"release": "release_asc", "alpha": "title", "custom": "source"}
 KNOWN_UNSUPPORTED = (
     "imdb_", "letterboxd_", "anidb_", "anilist_", "mal_", "tautulli_", "icheckmovies_",
-    "flixpatrol_", "reciperr_", "stevenlu_", "mojo_", "radarr_", "sonarr_", "tvdb_", "plex_pilots",
+    "flixpatrol_", "reciperr_", "stevenlu_", "mojo_", "tvdb_", "plex_pilots",
     "plex_watchlist", "plex_collectionless",
 )
 COSMETIC = ("url_poster", "file_poster", "url_background", "file_background", "tmdb_poster",
             "poster", "background", "label", "item_label", "item_overlay", "overlay",
-            "collection_mode", "run_again", "build_collection",
+            "run_again", "build_collection",
             "minimum_items", "server_preroll", "missing_only_released", "show_missing", "save_report",
             "only_filter_missing", "radarr_add_missing", "sonarr_add_missing", "item_radarr_tag",
             "item_sonarr_tag", "delete_below_minimum", "item_assets", "ignore_ids",
@@ -120,6 +120,8 @@ def _filters_from(attrs: dict, notes: list) -> dict:
                 f["added_within_days"] = int(val)
             elif base in ("audience_rating", "critic_rating", "user_rating") and mod in ("gte", "gt"):
                 f["min_rating"] = float(val)
+            elif base == "audio_language" and mod in ("", "is"):
+                f["audio_language"] = [str(x) for x in _as_list(val)]
             elif base == "title" and mod in ("", "is"):
                 f["title_contains"] = str(_as_list(val)[0])
             elif base in ("limit", "sort_by", "type"):
@@ -160,7 +162,8 @@ def _search_sources(block, notes: list) -> tuple[list, Optional[str], Optional[i
                     notes.append("Nested any/all groups were skipped.")
                     continue
                 vals = _as_list(v)
-                if k.split(".")[0] in ("genre", "studio", "actor", "director", "content_rating", "network"):
+                if k.split(".")[0] in ("genre", "studio", "actor", "director", "content_rating", "network",
+                                       "audio_language"):
                     sources.append({"type": "plex", "filters": _filters_from({k: vals}, notes)})
                 else:
                     for one in vals:
@@ -175,6 +178,7 @@ def _expand_template(col: dict, templates: dict, name: str, notes: list) -> dict
     if not tpl_refs:
         return col
     merged: dict = {}
+    last_params: dict = {}
     for ref in tpl_refs:
         if isinstance(ref, str):
             ref = {"name": ref}
@@ -186,28 +190,49 @@ def _expand_template(col: dict, templates: dict, name: str, notes: list) -> dict
         params.update({k: v for k, v in ref.items() if k != "name"})
         params.setdefault("collection_name", name)
         params.setdefault("title", name)
-        for k in ("optional", "conditionals", "move_prefix"):
+        optional = {str(o) for o in _as_list(tpl.pop("optional", None))}
+        for k in ("conditionals", "move_prefix"):
             tpl.pop(k, None)
-
-        def sub(v):
-            if isinstance(v, str):
-                for pk, pv in params.items():
-                    if v == f"<<{pk}>>":
-                        return pv
-                    v = v.replace(f"<<{pk}>>", str(pv))
-                return v
-            if isinstance(v, list):
-                return [sub(x) for x in v]
-            if isinstance(v, dict):
-                return {sub(k) if isinstance(k, str) else k: sub(x) for k, x in v.items()}
-            return v
-
-        tpl = sub(tpl)
-        if re.search(r"<<\w+>>", str(tpl)):
-            notes.append("Some template variables couldn't be filled in.")
+        last_params = params
+        tpl = _fill(tpl, params, optional)
         merged.update(tpl)
-    merged.update({k: v for k, v in col.items() if k != "template"})
+    own = {k: v for k, v in col.items() if k != "template"}
+    if last_params:
+        own = _fill(own, last_params, set())
+    merged.update(own)
+    if re.search(r"<<\w+>>", str(merged)):
+        notes.append("Some template variables couldn't be filled in.")
     return merged
+
+
+_DROP = object()
+
+
+def _fill(value, params: dict, optional: set):
+    """Substitute <<vars>>. Anything that uses an optional var that wasn't given is dropped,
+    the way Kometa does it."""
+    if isinstance(value, str):
+        used = re.findall(r"<<(\w+)>>", value)
+        if any(u in optional and u not in params for u in used):
+            return _DROP
+        for pk, pv in params.items():
+            if value == f"<<{pk}>>":
+                return pv
+            value = value.replace(f"<<{pk}>>", str(pv))
+        return value
+    if isinstance(value, list):
+        out = [_fill(x, params, optional) for x in value]
+        return [x for x in out if x is not _DROP]
+    if isinstance(value, dict):
+        out = {}
+        for k, x in value.items():
+            k2 = _fill(k, params, optional) if isinstance(k, str) else k
+            v2 = _fill(x, params, optional)
+            if k2 is _DROP or v2 is _DROP or (isinstance(v2, list) and not v2 and isinstance(x, list) and x):
+                continue
+            out[k2] = v2
+        return out
+    return value
 
 
 def convert_collection(name: str, col: dict, templates: dict) -> dict:
@@ -254,6 +279,8 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
             rule.setdefault("sort", "source")
         elif k in ("mdblist_list",):
             for v in _as_list(val):
+                if isinstance(v, dict) and v.get("sort_by"):
+                    notes.append(f"MDBList sort '{v['sort_by']}' left out; the list's own order is used.")
                 if isinstance(v, dict):
                     rule["sources"].append({"type": "mdblist", "url": v.get("url"), "limit": v.get("limit")})
                 else:
@@ -271,7 +298,30 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
                 rule.setdefault("season", {})["outside"] = "delete"
         elif k in ("radarr_add_missing", "sonarr_add_missing"):
             if _bool(val):
-                rule["arr"] = {"add_missing": True, "max": 10}
+                rule["arr"] = {**rule.get("arr", {}), "add_missing": True, "max": rule.get("arr", {}).get("max", 10)}
+        elif k in ("radarr_search", "sonarr_search"):
+            rule.setdefault("arr", {})["search"] = _bool(val)
+        elif k.startswith(("radarr_", "sonarr_", "item_radarr", "item_sonarr")):
+            notes.append(f"Skipped '{k}' (only add-missing and search carry over; the rest comes from Settings).")
+        elif k == "limit" and str(val).isdigit():
+            rule["limit"] = int(val)
+        elif k == "collection_mode":
+            mode = str(val).lower().replace("-", "_")
+            if mode in ("default", "hide", "hide_items", "show_items"):
+                rule["collection_mode"] = mode
+            else:
+                notes.append(f"Collection mode '{val}' not recognised.")
+        elif k == "trakt_chart":
+            for ch in _as_list(val):
+                ch = ch if isinstance(ch, dict) else {"chart": ch}
+                chart = str(ch.get("chart", "")).lower()
+                chart = {"watched": "watched/weekly"}.get(chart, chart)
+                if chart in ("trending", "popular", "watched/weekly", "anticipated"):
+                    rule["sources"].append({"type": "trakt", "chart": chart, "limit": int(ch.get("limit") or 50)})
+                    if any(x in ch for x in ("countries", "languages", "genres", "years")):
+                        notes.append("Trakt chart filters (countries, languages…) were left out.")
+                else:
+                    notes.append(f"Trakt chart '{chart}' needs a Trakt sign-in, which isn't supported yet.")
         elif k == "filters" and isinstance(val, dict):
             rule["filters"] = _filters_from(val, notes)
         elif k == "sync_mode":
@@ -294,16 +344,19 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
             rule["name"] = str(val)
         elif k.startswith(KNOWN_UNSUPPORTED) or k.endswith(("_list", "_chart")):
             skipped_builders.append(k)
-        elif k in COSMETIC or k.startswith(("item_", "url_", "file_", "radarr_", "sonarr_")):
-            notes.append(f"Skipped '{k}' (posters, labels and arr options aren't handled yet).")
+        elif k in ("file_poster", "url_poster", "tmdb_poster", "poster"):
+            notes.append("Poster file not imported: pick a poster style or upload the image in the editor.")
+        elif k in COSMETIC or k.startswith(("item_", "url_", "file_")):
+            notes.append(f"Skipped '{k}' (backgrounds, labels and overlays aren't handled).")
         else:
             notes.append(f"Ignored unknown option '{k}'.")
 
     for b in skipped_builders:
         notes.insert(0, f"Source '{b}' isn't supported yet.")
+    info_only = ("Poster file not imported", "Built as a regular collection", "MDBList sort")
     if not rule["sources"]:
         status = "unsupported"
-    elif notes:
+    elif any(not n.startswith(info_only) for n in notes):
         status = "partial"
     else:
         status = "ready"
