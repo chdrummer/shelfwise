@@ -109,4 +109,4 @@ API docs: `http://localhost:8765/api/docs`.
 
 ## License
 
-MIT. Bundled fonts (Anton, Montserrat, Playfair Display) are under the SIL Open Font License; see `app/fonts`.
+MIT. Bundled fonts (Anton, Montserrat, Playfair Display, Space Grotesk) are under the SIL Open Font License; see `app/fonts`.
