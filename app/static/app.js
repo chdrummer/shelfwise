@@ -404,11 +404,11 @@ function filterForm(f, opts, onChange, { compact = false } = {}) {
   const watch = f.unwatched ? "unwatched" : f.watched ? "watched" : "";
   wrap.innerHTML = `
     <div class="filter-grid">
-      <div class="wide"><span class="small muted">Genres ${genres.length ? "" : "(none found)"}</span>
-        <div class="chips" data-k="genres">${genres.slice(0, 40).map((g) => `<button type="button" class="chip ${sel(f.genres, g.name) ? "on" : ""}" data-v="${esc(g.name)}">${esc(g.name)}<span class="n">${g.count}</span></button>`).join("")}</div>
+      <div class="wide"><span class="small muted">Genres ${genres.length ? "" : opts.loading ? '<span class="spinner small-spin"></span> loading from your library…' : "(none found)"}</span>
+        <div class="chips" data-k="genres">${[].concat(f.genres || []).filter((g) => !genres.some((x) => x.name === g)).map((g) => `<button type="button" class="chip on" data-v="${esc(g)}">${esc(g)}</button>`).join("")}${genres.slice(0, 40).map((g) => `<button type="button" class="chip ${sel(f.genres, g.name) ? "on" : ""}" data-v="${esc(g.name)}">${esc(g.name)}<span class="n">${g.count}</span></button>`).join("")}</div>
         <div class="row small" style="margin-top:6px"><label class="check"><input type="radio" name="${gm}" value="any" ${f.genre_mode !== "all" ? "checked" : ""}> any of these</label>
           <label class="check"><input type="radio" name="${gm}" value="all" ${f.genre_mode === "all" ? "checked" : ""}> all of these</label></div></div>
-      <label class="field"><span>Decade</span><select data-k="decade"><option value="">Any</option>${(opts.decades || []).map((d) => `<option value="${d.name}" ${String(f.decade) === String(d.name) ? "selected" : ""}>${d.name}s (${d.count})</option>`).join("")}</select></label>
+      <label class="field"><span>Decade</span><select data-k="decade"><option value="">Any</option>${f.decade && !(opts.decades || []).some((d) => String(d.name) === String(f.decade)) ? `<option value="${f.decade}" selected>${f.decade}s</option>` : ""}${(opts.decades || []).map((d) => `<option value="${d.name}" ${String(f.decade) === String(d.name) ? "selected" : ""}>${d.name}s (${d.count})</option>`).join("")}</select></label>
       <div class="grid2"><label class="field"><span>Year from</span><input type="number" data-k="year_min" value="${esc(f.year_min || "")}" placeholder="1900"></label>
         <label class="field"><span>to</span><input type="number" data-k="year_max" value="${esc(f.year_max || "")}" placeholder="${new Date().getFullYear()}"></label></div>
       <label class="field"><span>Studio</span><input type="text" data-k="studio" list="dl-studios" value="${esc([].concat(f.studio || []).join(", "))}" placeholder="e.g. A24"></label>
@@ -656,7 +656,9 @@ async function viewEditor(id, params) {
     rule.poster = rule.poster || { style: "none" };
   }
   const original = row ? clone(row.rule) : null;
-  let opts = await libOptions(rule.library);
+  // Don't wait for the library's genre/studio lists: draw now, fill them in when they arrive.
+  const blankOpts = { loading: true, genres: [], studios: [], decades: [], content_ratings: [] };
+  let opts = S.options[rule.library] || blankOpts;
   const m = S.meta;
 
   app.innerHTML = `
@@ -792,6 +794,17 @@ async function viewEditor(id, params) {
   }
   renderSources();
   renderPostFilters();
+  if (opts.loading) {
+    const want = rule.library;
+    libOptions(want).then((o) => {
+      if (rule.library !== want || !$("#sources")) return;
+      const active = document.activeElement;
+      if (active && $("#sources").contains(active) && active.tagName === "INPUT") {
+        // user is typing in a filter: refresh once they leave the field
+        active.addEventListener("blur", () => { opts = o; renderSources(); renderPostFilters(); }, { once: true });
+      } else { opts = o; renderSources(); renderPostFilters(); }
+    }).catch(() => {});
+  }
 
   $$("[data-add]").forEach((b) => (b.onclick = () => {
     rule.sources.push(NEW_SOURCES[b.dataset.add].make());
@@ -801,7 +814,9 @@ async function viewEditor(id, params) {
   $("#f-name").oninput = (e) => { rule.name = e.target.value; };
   $("#f-name").onchange = changed;
   if ($("#f-lib")) $("#f-lib").onchange = async (e) => {
-    rule.library = e.target.value; opts = await libOptions(rule.library);
+    rule.library = e.target.value; opts = S.options[rule.library] || blankOpts;
+    renderSources(); renderPostFilters();
+    opts = await libOptions(rule.library);
     rule.sources.forEach((s) => { if (s.type === "items") { s.keys = []; s.titles = {}; } });
     renderSources(); renderPostFilters(); changed();
   };

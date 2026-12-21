@@ -131,9 +131,34 @@ def resolve(rule: dict, backend: Backend, settings: dict) -> Resolution:
     return res
 
 
+_memo: dict = {}
+_memo_lock = threading.Lock()
+MEMO_SECONDS = 45
+
+
+def resolve_cached(rule: dict, backend: Backend, settings: dict) -> Resolution:
+    """Same as resolve(), but reuses a result from the last 45 seconds (the preview and the
+    poster preview ask for the same thing at once)."""
+    import json
+    rule = normalize(rule)
+    key = json.dumps({k: rule.get(k) for k in ("library", "sources", "filters", "sort", "limit", "name")},
+                     sort_keys=True, default=str) + f"|{id(backend)}"
+    now = time.time()
+    with _memo_lock:
+        for k in [k for k, v in _memo.items() if now - v[0] > MEMO_SECONDS]:
+            _memo.pop(k, None)
+        hit = _memo.get(key)
+        if hit:
+            return hit[1]
+    res = resolve(rule, backend, settings)
+    with _memo_lock:
+        _memo[key] = (time.time(), res)
+    return res
+
+
 def preview(rule: dict, backend: Backend, settings: dict) -> dict:
     rule = normalize(rule)
-    res = resolve(rule, backend, settings)
+    res = resolve_cached(rule, backend, settings)
     existing = backend.collection_keys(rule["library"], rule["name"])
     want = [i.key for i in res.items]
     if existing is None:

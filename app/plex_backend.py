@@ -49,6 +49,33 @@ def _to_item(p) -> Item:
     )
 
 
+def _tags(m: dict, key: str) -> list:
+    return [t.get("tag") for t in (m.get(key) or []) if t.get("tag")]
+
+
+def _json_item(m: dict) -> Item:
+    ids = {}
+    for g in m.get("Guid") or []:
+        scheme, _, val = str(g.get("id", "")).partition("://")
+        if scheme and val:
+            ids[scheme] = val
+    if m.get("type") == "show":
+        leaf = int(m.get("leafCount") or 0)
+        watched = leaf > 0 and int(m.get("viewedLeafCount") or 0) >= leaf
+    else:
+        watched = bool(m.get("viewCount"))
+    rating = m.get("audienceRating") or m.get("rating")
+    return Item(
+        key=str(m.get("ratingKey")), title=m.get("title") or "?", year=m.get("year"),
+        type=m.get("type") or "movie", thumb=m.get("thumb"),
+        tmdb=ids.get("tmdb"), imdb=ids.get("imdb"), tvdb=ids.get("tvdb"),
+        genres=_tags(m, "Genre"), studio=m.get("studio"), content_rating=m.get("contentRating"),
+        rating=float(rating) if rating is not None else None,
+        added_at=float(m["addedAt"]) if m.get("addedAt") else None, watched=watched,
+        actors=_tags(m, "Role"), directors=_tags(m, "Director"),
+    )
+
+
 def _as_list(v):
     if isinstance(v, (list, tuple)):
         return [x for x in v if str(x).strip()]
@@ -111,14 +138,45 @@ class PlexBackend(Backend):
         return self.server.library.sectionByID(int(lib_key))
 
     def _fetch_all(self, lib_key: str) -> list[Item]:
+        try:
+            return self._fetch_all_json(lib_key)
+        except Exception as e:  # fall back to python-plexapi (slower, but proven)
+            log.warning("Fast library load failed (%s); using the slow path", e)
+            sec = self._section(lib_key)
+            return [_to_item(p) for p in sec.search(libtype=sec.TYPE, includeGuids=True)]
+
+    def _fetch_all_json(self, lib_key: str) -> list[Item]:
+        """Read the whole library as JSON in pages. Much faster than building plexapi objects."""
         sec = self._section(lib_key)
-        return [_to_item(p) for p in sec.search(libtype=sec.TYPE, includeGuids=True)]
+        libtype = 2 if sec.TYPE == "show" else 1
+        out, start, page = [], 0, 1000
+        while True:
+            r = self.session.get(
+                f"{self.url}/library/sections/{int(lib_key)}/all",
+                params={"type": libtype, "includeGuids": 1, "X-Plex-Container-Start": start,
+                        "X-Plex-Container-Size": page},
+                headers={"X-Plex-Token": self.token, "Accept": "application/json"}, timeout=60)
+            r.raise_for_status()
+            mc = r.json().get("MediaContainer", {})
+            rows = mc.get("Metadata") or []
+            out.extend(_json_item(m) for m in rows)
+            start += len(rows)
+            total = mc.get("totalSize")
+            if not rows or len(rows) < page or (total is not None and start >= int(total)):
+                break
+        return out
 
     def search(self, lib_key: str, filters: dict) -> list[Item]:
         sec = self._section(lib_key)
         adv = plex_filters(filters)
         if not adv:
             return self.all_items(lib_key)
+        try:
+            return self._search_json(lib_key, sec, adv)
+        except (BadRequest, NotFound):
+            pass
+        except Exception as e:
+            log.warning("Fast search failed (%s); using the slow path", e)
         try:
             return [_to_item(p) for p in sec.search(libtype=sec.TYPE, filters=adv, includeGuids=True)]
         except (BadRequest, NotFound) as e:
@@ -132,6 +190,28 @@ class PlexBackend(Backend):
             out.extend(self.server.fetchItems([int(k) for k in keys[i:i + 100]]))
         return out
 
+    def _search_json(self, lib_key: str, sec, adv: dict) -> list[Item]:
+        """Let Plex do the filtering, read results as JSON and reuse cached items where we can."""
+        key = sec._buildSearchKey(libtype=sec.TYPE, filters=adv)  # validates names, raises BadRequest
+        cached = {i.key: i for i in self.all_items(lib_key)}
+        out, start, page = [], 0, 1000
+        while True:
+            r = self.session.get(
+                f"{self.url}{key}", params={"includeGuids": 1, "X-Plex-Container-Start": start,
+                                            "X-Plex-Container-Size": page},
+                headers={"X-Plex-Token": self.token, "Accept": "application/json"}, timeout=60)
+            r.raise_for_status()
+            mc = r.json().get("MediaContainer", {})
+            rows = mc.get("Metadata") or []
+            for m in rows:
+                k = str(m.get("ratingKey"))
+                out.append(cached.get(k) or _json_item(m))
+            start += len(rows)
+            total = mc.get("totalSize")
+            if not rows or len(rows) < page or (total is not None and start >= int(total)):
+                break
+        return out
+
     def _collection(self, lib_key: str, title: str):
         sec = self._section(lib_key)
         try:
@@ -143,7 +223,13 @@ class PlexBackend(Backend):
         col = self._collection(lib_key, title)
         if col is None:
             return None
-        return [str(i.ratingKey) for i in col.items()]
+        try:
+            r = self.session.get(f"{self.url}/library/collections/{col.ratingKey}/children",
+                                 headers={"X-Plex-Token": self.token, "Accept": "application/json"}, timeout=30)
+            r.raise_for_status()
+            return [str(m.get("ratingKey")) for m in r.json().get("MediaContainer", {}).get("Metadata") or []]
+        except Exception:
+            return [str(i.ratingKey) for i in col.items()]
 
     def apply(self, lib_key: str, title: str, items: list[Item], rule: dict) -> dict:
         sec = self._section(lib_key)

@@ -18,6 +18,9 @@ class Backend:
     def __init__(self):
         self._cache: dict = {}
         self._cache_lock = threading.Lock()
+        self._loading: dict = {}
+        self._refreshing: set = set()
+        self._options: dict = {}
 
     # -- to implement -------------------------------------------------------
     def server_name(self) -> str: ...
@@ -40,21 +43,68 @@ class Backend:
         return None
 
     def all_items(self, lib_key: str, fresh: bool = False) -> list[Item]:
+        """The whole library, cached. A stale copy is returned at once and refreshed in the background."""
+        lib_key = str(lib_key)
         with self._cache_lock:
             hit = self._cache.get(lib_key)
-            if hit and not fresh and time.time() - hit[0] < CACHE_SECONDS:
-                return hit[1]
-        items = self._fetch_all(lib_key)
+        if hit and not fresh:
+            if time.time() - hit[0] >= CACHE_SECONDS:
+                self._refresh_async(lib_key)
+            return hit[1]
+        return self._load(lib_key)
+
+    def _load(self, lib_key: str) -> list[Item]:
+        # one loader per library at a time; others wait for its result
         with self._cache_lock:
-            self._cache[lib_key] = (time.time(), items)
-        return items
+            lock = self._loading.setdefault(lib_key, threading.Lock())
+        with lock:
+            with self._cache_lock:
+                hit = self._cache.get(lib_key)
+            if hit and time.time() - hit[0] < 5:
+                return hit[1]
+            items = self._fetch_all(lib_key)
+            with self._cache_lock:
+                self._cache[lib_key] = (time.time(), items)
+                self._options.pop(lib_key, None)
+            return items
+
+    def _refresh_async(self, lib_key: str):
+        with self._cache_lock:
+            if lib_key in self._refreshing:
+                return
+            self._refreshing.add(lib_key)
+
+        def run():
+            try:
+                self._load(lib_key)
+            except Exception:
+                pass
+            finally:
+                with self._cache_lock:
+                    self._refreshing.discard(lib_key)
+        threading.Thread(target=run, daemon=True).start()
+
+    def warm(self):
+        """Load every library in the background so the first page view is fast."""
+        def run():
+            try:
+                for lib in self.libraries():
+                    try:
+                        self._load(str(lib.key))
+                    except Exception:
+                        pass
+            except Exception:
+                pass
+        threading.Thread(target=run, daemon=True).start()
 
     def invalidate(self, lib_key: Optional[str] = None):
         with self._cache_lock:
             if lib_key is None:
                 self._cache.clear()
+                self._options.clear()
             else:
-                self._cache.pop(lib_key, None)
+                self._cache.pop(str(lib_key), None)
+                self._options.pop(str(lib_key), None)
 
     def search(self, lib_key: str, filters: dict) -> list[Item]:
         """Default: filter the cached library in Python. Plex overrides for accuracy."""
@@ -73,7 +123,18 @@ class Backend:
 
     def options(self, lib_key: str) -> dict:
         """Values for the editor's pickers, ranked by how common they are."""
+        lib_key = str(lib_key)
         items = self.all_items(lib_key)
+        with self._cache_lock:
+            hit = self._options.get(lib_key)
+        if hit and hit[0] is items:
+            return hit[1]
+        result = self._compute_options(items)
+        with self._cache_lock:
+            self._options[lib_key] = (items, result)
+        return result
+
+    def _compute_options(self, items: list) -> dict:
         genres = Counter(g for i in items for g in i.genres)
         studios = Counter(i.studio for i in items if i.studio)
         decades = Counter((i.year // 10) * 10 for i in items if i.year)

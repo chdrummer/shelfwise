@@ -125,7 +125,7 @@ def render(rule: dict, backend: Backend, settings: dict, items: Optional[list] =
     imgs = []
     if style in ("mosaic", "spotlight") or (style == "title" and opts.get("color", "auto") == "auto"):
         if items is None:
-            items = rules.resolve(rule, backend, settings).items
+            items = rules.resolve_cached(rule, backend, settings).items
         imgs = _fetch_images(backend, items, posters.images_needed(style))
         if not imgs and style != "title":
             warnings.append("No posters to work with yet, so this uses a title card.")

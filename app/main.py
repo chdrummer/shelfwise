@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 import logging
 import secrets
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -198,6 +199,7 @@ def _save_connection(url: str, token: str):
         raise HTTPException(400, f"Couldn't connect to Plex at {url}: {e.__class__.__name__}: {e}")
     db.set_setting("connection", {"mode": "plex", "url": url, "token": token})
     set_backend(b)
+    b.warm()
 
 
 @app.post("/api/auth/plex/select")
@@ -425,6 +427,9 @@ def delete_collection(cid: int, remove_from_plex: bool = False):
     return {"ok": True, "removed_from_plex": removed}
 
 
+_thumb_memo: dict = {}
+
+
 @app.get("/api/collections/{cid}/poster")
 def collection_poster(cid: int):
     """The poster shown on the Collections page: ours if we made one, else Plex's."""
@@ -437,7 +442,12 @@ def collection_poster(cid: int):
     if row["rule"].get("draft"):
         raise HTTPException(404, "No poster yet.")
     try:
-        thumb = backend().collection_thumb(row["rule"]["library"], row["rule"]["name"])
+        memo = _thumb_memo.get(cid)
+        if memo and time.time() - memo[0] < 600:
+            thumb = memo[1]
+        else:
+            thumb = backend().collection_thumb(row["rule"]["library"], row["rule"]["name"])
+            _thumb_memo[cid] = (time.time(), thumb)
         if thumb:
             data, ctype = backend().image(thumb, 400)
             return Response(data, media_type=ctype, headers={"Cache-Control": "max-age=300"})
@@ -627,6 +637,12 @@ def scheduled_tick():
 def startup():
     global _scheduler
     db.connect()
+    if not getattr(app.state, "no_scheduler", False):
+        def warm():
+            b = backend(required=False)
+            if b is not None:
+                b.warm()
+        threading.Thread(target=warm, daemon=True).start()
     if _scheduler is None and not getattr(app.state, "no_scheduler", False):
         _scheduler = BackgroundScheduler(daemon=True)
         _scheduler.add_job(scheduled_tick, "interval", minutes=15, id="tick", max_instances=1,
