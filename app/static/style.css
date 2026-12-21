@@ -274,7 +274,7 @@ input[type=text], input[type=number], input[type=password], input[type=url], inp
 .badge { border-radius: 999px; }
 .topbar { padding: 14px 32px; background: rgba(17,17,19,.9); border-bottom: 1px solid #222226; }
 .brand { font: 700 1.3rem var(--display); letter-spacing: -.02em; }
-.brand img { width: 28px; height: 28px; }
+.brand img { width: 32px; height: 32px; }
 .brand b { color: var(--accent); font-weight: 700; }
 .topbar nav { flex: 0 1 auto; padding: 4px; border-radius: 999px; background: var(--panel); gap: 2px; }
 .topbar nav a { padding: 7px 16px; border-radius: 999px; color: #d4d4d8; }
