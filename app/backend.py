@@ -84,11 +84,15 @@ class Backend:
                     self._refreshing.discard(lib_key)
         threading.Thread(target=run, daemon=True).start()
 
-    def warm(self):
+    def warm(self, skip=()):
         """Load every library in the background so the first page view is fast."""
+        skip = {str(k) for k in skip}
+
         def run():
             try:
                 for lib in self.libraries():
+                    if str(lib.key) in skip:
+                        continue
                     try:
                         self._load(str(lib.key))
                     except Exception:

@@ -221,6 +221,20 @@ details.more[open] summary { margin-bottom: 10px; }
 .arr-block { border-top: 1px solid var(--line); padding-top: 16px; }
 .arr-opts { margin-top: 10px; }
 
+/* library picker */
+.lib-pick { display: flex; flex-direction: column; gap: 6px; }
+.lib-row { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px;
+  cursor: pointer; text-align: left; transition: border-color .15s, opacity .15s; opacity: .6; }
+.lib-row.on { opacity: 1; border-color: #3a3a40; }
+.lib-row input { position: absolute; opacity: 0; pointer-events: none; }
+.lib-name { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.lib-name small { color: var(--muted); font-size: 12px; }
+.switch { width: 42px; height: 24px; border-radius: 99px; background: var(--line); position: relative; flex: none; transition: background .15s; }
+.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
+.lib-row.on .switch { background: var(--accent); }
+.lib-row.on .switch::after { transform: translateX(18px); }
+.lib-row:focus-within { outline: 2px solid rgba(255,107,74,.5); outline-offset: 2px; }
+
 /* arrange */
 .arrange { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ar-row { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line);

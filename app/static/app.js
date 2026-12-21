@@ -221,9 +221,11 @@ function viewSetup(params) {
   // done
   app.innerHTML = `<div class="setup">${dots(3)}
     <h1>You're all set</h1>
-    <p class="lead">Connected to <b>${esc(S.status.server_name)}</b> with ${S.libs.length} ${S.libs.length === 1 ? "library" : "libraries"}: ${S.libs.map((l) => esc(l.title)).join(", ")}.</p>
+    <p class="lead">Connected to <b>${esc(S.status.server_name)}</b>. Pick the libraries you want to manage:</p>
+    <div class="card" id="setup-libs" style="margin-bottom:22px"></div>
     <div class="row" style="justify-content:center"><a class="btn primary big" href="#/packs">Pick some starter packs</a><a class="btn big" href="#/edit/new">Make my own</a></div>
-    <p class="small muted" style="margin-top:20px">Coming from Kometa? <a href="#/import">Import your config</a>.</p></div>`;
+    <p class="small muted" style="margin-top:20px">Coming from Kometa? <a href="#/import">Import your config</a>. You can change libraries later in Settings.</p></div>`;
+  libraryPicker($("#setup-libs"), { compact: true });
 }
 
 async function afterConnect() {
@@ -576,6 +578,28 @@ async function postersModal() {
       } catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = "Apply"; }
     };
   });
+}
+
+// ---------------------------------------------------------------------------
+// Library picker (which Plex libraries show in the app)
+// ---------------------------------------------------------------------------
+async function libraryPicker(box, { compact = false } = {}) {
+  const libs = await api("GET", "/api/libraries?all=true");
+  box.innerHTML = `<div class="lib-pick">${libs.map((l) => `
+    <label class="lib-row ${l.hidden ? "" : "on"}">
+      <input type="checkbox" value="${esc(l.key)}" ${l.hidden ? "" : "checked"}>
+      <span class="lib-name"><b>${esc(l.title)}</b><small>${l.type === "show" ? "TV shows" : "Movies"}${l.collections ? ` · ${l.collections} collection${l.collections === 1 ? "" : "s"}` : ""}</small></span>
+      <span class="switch" aria-hidden="true"></span>
+    </label>`).join("")}</div>
+    ${compact ? "" : '<p class="small muted" style="margin:8px 0 0">Hidden libraries disappear from the app. Collections already built in them stay in Plex and keep updating.</p>'}`;
+  $$("input", box).forEach((cb) => (cb.onchange = async () => {
+    const hidden = $$("input", box).filter((x) => !x.checked).map((x) => x.value);
+    try {
+      await api("POST", "/api/libraries/visibility", { hidden });
+      cb.closest(".lib-row").classList.toggle("on", cb.checked);
+      S.libs = []; await loadLibs();
+    } catch (e) { cb.checked = true; toast(e.message, true); }
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -1216,6 +1240,7 @@ async function viewSettings() {
       <p>${st.connected ? `Connected to <b>${esc(st.server_name)}</b>${st.demo ? " (demo data)" : ` at <code>${esc(st.server_url)}</code>`}.` : `<span class="danger">${esc(st.error || "Not connected")}</span>`}</p>
       <div class="row"><button id="reconnect">${st.demo ? "Connect a real server" : "Connect a different server"}</button><button class="ghost danger" id="disconnect">Disconnect</button></div>
     </div>
+    <div class="card stack"><h3>Libraries</h3><p class="small muted" style="margin:0">Pick which Plex libraries ${esc(APP())} shows.</p><div id="lib-picker"></div></div>
     <div class="card stack"><h3>List services</h3>
       ${keyField("s-tmdb", "tmdb", 'TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a>', settings.tmdb_key, "Not set")}
       ${keyField("s-trakt", "trakt", 'Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a>', settings.trakt_client_id, "Not set")}
@@ -1235,6 +1260,7 @@ async function viewSettings() {
     <p class="small muted">${esc(APP())} ${esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
   wireKeyTests(app);
   arrSettings();
+  if (st.connected) libraryPicker($("#lib-picker"));
   $("#s-save").onclick = async () => {
     await api("POST", "/api/settings", { tmdb_key: $("#s-tmdb").value, trakt_client_id: $("#s-trakt").value, mdblist_key: $("#s-mdb").value });
     await refreshStatus(); toast("Saved"); viewSettings();

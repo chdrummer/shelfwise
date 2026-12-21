@@ -90,3 +90,12 @@ def test_whole_library_source_warns(client):
     assert any("no filters" in w for w in p["warnings"])
     one = client.post("/api/preview", json={**rule, "sources": [rule["sources"][1]]}).json()
     assert not any("no filters" in w for w in one["warnings"])
+
+
+def test_library_visibility(client):
+    libs = client.get("/api/libraries?all=true").json()
+    assert {l["key"] for l in libs} == {"1", "2"} and not any(l["hidden"] for l in libs)
+    assert client.post("/api/libraries/visibility", json={"hidden": ["2"]}).json() == {"hidden": ["2"]}
+    assert [l["key"] for l in client.get("/api/libraries").json()] == ["1"]
+    assert client.post("/api/libraries/visibility", json={"hidden": ["1", "2"]}).status_code == 400
+    assert client.post("/api/libraries/visibility", json={"hidden": []}).status_code == 200

@@ -206,7 +206,7 @@ def _save_connection(url: str, token: str):
         raise HTTPException(400, f"Couldn't connect to Plex at {url}: {e.__class__.__name__}: {e}")
     db.set_setting("connection", {"mode": "plex", "url": url, "token": token})
     set_backend(b)
-    b.warm()
+    b.warm(hidden_libraries())
 
 
 @app.post("/api/auth/plex/select")
@@ -362,9 +362,38 @@ def mdblist_lists(q: str = ""):
 # ---------------------------------------------------------------------------
 # Libraries
 # ---------------------------------------------------------------------------
+def hidden_libraries() -> set:
+    return {str(k) for k in (db.get_setting("hidden_libraries") or [])}
+
+
+def visible_libraries(b: Backend) -> list:
+    hidden = hidden_libraries()
+    return [l for l in b.libraries() if str(l.key) not in hidden]
+
+
 @app.get("/api/libraries")
-def libraries():
-    return [l.to_dict() for l in backend().libraries()]
+def libraries(all: bool = False):
+    """Libraries shown in the app. With all=true: every movie/TV library, for the picker in Settings."""
+    b = backend()
+    if not all:
+        return [l.to_dict() for l in visible_libraries(b)]
+    hidden = hidden_libraries()
+    counts: dict = {}
+    for c in db.list_collections():
+        counts[c["rule"]["library"]] = counts.get(c["rule"]["library"], 0) + 1
+    return [{**l.to_dict(), "hidden": str(l.key) in hidden, "collections": counts.get(str(l.key), 0)}
+            for l in b.libraries()]
+
+
+@app.post("/api/libraries/visibility")
+def set_library_visibility(body: dict = Body(...)):
+    b = backend()
+    keys = {str(l.key) for l in b.libraries()}
+    hidden = sorted({str(k) for k in body.get("hidden", [])} & keys)
+    if keys and len(hidden) == len(keys):
+        raise HTTPException(400, "Keep at least one library.")
+    db.set_setting("hidden_libraries", hidden)
+    return {"hidden": hidden}
 
 
 @app.get("/api/libraries/{lib_key}/options")
@@ -641,7 +670,7 @@ def import_kometa(body: dict = Body(...)):
         raise HTTPException(400, "Paste some Kometa YAML or choose files.")
     result = kometa_import.parse_files(files)
     b = backend(required=False)
-    libs = b.libraries() if b else []
+    libs = visible_libraries(b) if b else []
     by_title = {l.title.lower(): l for l in libs}
     # Turn config.yml defaults into starter-pack rules for the matching library.
     pack_rules = []
@@ -699,7 +728,7 @@ def startup():
         def warm():
             b = backend(required=False)
             if b is not None:
-                b.warm()
+                b.warm(hidden_libraries())
         threading.Thread(target=warm, daemon=True).start()
     if _scheduler is None and not getattr(app.state, "no_scheduler", False):
         _scheduler = BackgroundScheduler(daemon=True)
