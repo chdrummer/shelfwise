@@ -99,3 +99,19 @@ def test_library_visibility(client):
     assert [l["key"] for l in client.get("/api/libraries").json()] == ["1"]
     assert client.post("/api/libraries/visibility", json={"hidden": ["1", "2"]}).status_code == 400
     assert client.post("/api/libraries/visibility", json={"hidden": []}).status_code == 200
+
+
+def test_build_drafts_in_background(client):
+    import time as _t
+    rules_ = [{"name": f"D{i}", "library": "1", "draft": True, "limit": 3,
+               "sources": [{"type": "plex", "filters": {}}]} for i in range(3)]
+    client.post("/api/collections/bulk", json={"rules": rules_})
+    j = client.post("/api/build-drafts", json={"library": "1"}).json()
+    assert j["total"] == 3
+    for _ in range(50):
+        j = client.get("/api/job").json()
+        if not j["running"]:
+            break
+        _t.sleep(0.1)
+    assert j["ok"] == 3 and not any(c["rule"]["draft"] for c in client.get("/api/collections").json())
+    assert client.post("/api/build-drafts", json={}).status_code == 400

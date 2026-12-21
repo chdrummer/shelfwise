@@ -109,6 +109,11 @@ function sourceLabel(s) {
     return "Library" + (bits.length ? ": " + bits.join(", ") : ": everything");
   }
   if (s.type === "tmdb") {
+    if (s.list === "discover") {
+      const bits = [(s.genres || []).join(s.genres_mode === "any" ? "/" : " + "), (s.keywords || []).slice(0, 3).join(", "), (s.companies || []).join(", "),
+        s.date_from || s.date_to ? `${String(s.date_from || "").slice(0, 4)}–${String(s.date_to || "").slice(0, 4)}` : "", s.min_rating ? `★ ${s.min_rating}+` : ""].filter(Boolean);
+      return "TMDB search · " + (bits.join(" · ") || "everything");
+    }
     const short = { list: "TMDB list", collection: "TMDB collection", keyword: "TMDB keyword" };
     return short[s.list] ? `${short[s.list]} ${s.id || ""}`.trim() : "TMDB · " + ((m.tmdb_lists || {})[s.list] || s.list);
   }
@@ -342,6 +347,7 @@ async function viewHome() {
         ${mine.length ? '<button id="posters-all">Posters</button>' : ""}
         ${mine.length > 1 ? '<a class="btn" href="#/arrange">Arrange</a>' : ""}
         ${counts.all - counts.draft ? '<button id="run-all">Build all</button>' : ""}
+        ${counts.draft ? `<button id="build-drafts">Build ${counts.draft} draft${counts.draft === 1 ? "" : "s"}</button>` : ""}
         <a class="btn primary" href="#/edit/new">+ New collection</a>
       </div>
     </section>
@@ -357,6 +363,14 @@ async function viewHome() {
   $$("[data-lib]", app).forEach((b) => (b.onclick = () => { setLib(b.dataset.lib); homeFilter = "all"; viewHome(); }));
   $$("[data-filter]", app).forEach((b) => (b.onclick = () => { homeFilter = b.dataset.filter; viewHome(); }));
   if ($("#posters-all")) $("#posters-all").onclick = postersModal;
+  if ($("#build-drafts")) $("#build-drafts").onclick = async () => {
+    const withArr = mine.filter((c) => c.rule.draft && c.rule.arr && c.rule.arr.add_missing).length;
+    const ok = await confirmBox(`Build ${counts.draft} drafts?`, `They'll be built one after another in the background${counts.draft > 20 ? ", which can take a while" : ""}. You can keep using the app.${withArr ? ` ${withArr} of them also send missing titles to Radarr/Sonarr.` : ""}`, "Build them");
+    if (!ok) return;
+    try { await api("POST", "/api/build-drafts", { library: S.lib }); watchJob(); }
+    catch (e) { toast(e.message, true); }
+  };
+  watchJob(true);
   if ($("#run-all")) $("#run-all").onclick = async (e) => {
     e.target.disabled = true; e.target.innerHTML = '<span class="spinner"></span> Building…';
     try { const r = await api("POST", "/api/run-all"); const bad = r.filter((x) => x.status === "error").length;
@@ -498,6 +512,33 @@ async function peekRule(rule) {
 }
 
 // ---------------------------------------------------------------------------
+// background batch builds
+// ---------------------------------------------------------------------------
+let jobTimer = null;
+async function watchJob(quiet = false) {
+  clearTimeout(jobTimer);
+  let j;
+  try { j = await api("GET", "/api/job"); } catch (_) { return; }
+  let bar = $("#job-bar");
+  if (!j.running) {
+    if (bar) {
+      bar.remove();
+      toast(`Built ${j.ok} collection${j.ok === 1 ? "" : "s"}${j.errors ? `, ${j.errors} had problems (see Settings › Recent builds)` : ""}`, !!j.errors);
+      if (location.hash === "" || location.hash === "#/") viewHome();
+    }
+    return;
+  }
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "job-bar";
+    document.body.appendChild(bar);
+  }
+  const pct = j.total ? Math.round((j.done / j.total) * 100) : 0;
+  bar.innerHTML = `<div class="job-text"><span class="spinner small-spin"></span> Building ${j.done + 1 > j.total ? j.total : j.done + 1} of ${j.total}${j.current ? `: <b>${esc(j.current)}</b>` : ""}</div><div class="job-track"><i style="width:${pct}%"></i></div>`;
+  jobTimer = setTimeout(() => watchJob(), 2000);
+}
+
+// ---------------------------------------------------------------------------
 // posters
 // ---------------------------------------------------------------------------
 let posterSeq = 0;
@@ -621,6 +662,53 @@ async function libraryPicker(box, { compact = false } = {}) {
       S.libs = []; await loadLibs();
     } catch (e) { cb.checked = true; toast(e.message, true); }
   }));
+}
+
+// ---------------------------------------------------------------------------
+// TMDB search (Discover) form
+// ---------------------------------------------------------------------------
+function discoverForm(s, onChange) {
+  const wrap = document.createElement("div");
+  wrap.className = "stack"; wrap.style.marginTop = "12px";
+  const on = (arr, g) => (arr || []).map((x) => x.toLowerCase()).includes(g.toLowerCase());
+  const chips = (key) => S.meta.tmdb_genres.map((g) => `<button type="button" class="chip ${on(s[key], g) ? "on" : ""}" data-chip="${key}" data-v="${esc(g)}">${esc(g)}</button>`).join("");
+  const year = (v) => (v ? String(v).slice(0, 4) : "");
+  wrap.innerHTML = `
+    <div><span class="small muted">Genres</span><div class="chips">${chips("genres")}</div>
+      <div class="row small" style="margin-top:6px"><label class="check"><input type="radio" name="dm${wrap.dataset.n = Math.round(Math.random() * 1e6)}" value="all" ${s.genres_mode !== "any" ? "checked" : ""}> all of these</label>
+      <label class="check"><input type="radio" name="dm${wrap.dataset.n}" value="any" ${s.genres_mode === "any" ? "checked" : ""}> any of these</label></div></div>
+    <details ${s.without_genres && s.without_genres.length ? "open" : ""}><summary class="small muted">Leave out genres</summary><div class="chips" style="margin-top:6px">${chips("without_genres")}</div></details>
+    <div class="grid2">
+      <label class="field"><span>Keywords (any of them)</span><input type="text" data-d="keywords" value="${esc((s.keywords || []).join(", "))}" placeholder="e.g. time travel, heist"></label>
+      <label class="field"><span>Studio / company</span><input type="text" data-d="companies" value="${esc((s.companies || []).join(", "))}" placeholder="e.g. Pixar"></label>
+      <label class="field"><span>Released from (year)</span><input type="number" data-d="date_from" value="${year(s.date_from)}" placeholder="1900"></label>
+      <label class="field"><span>to (year)</span><input type="number" data-d="date_to" value="${year(s.date_to)}" placeholder="${new Date().getFullYear()}"></label>
+      <label class="field"><span>Minimum TMDB rating</span><input type="number" step="0.5" min="0" max="10" data-d="min_rating" value="${s.min_rating || ""}" placeholder="e.g. 6.5"></label>
+      <label class="field"><span>Minimum votes</span><input type="number" min="0" data-d="min_votes" value="${s.min_votes || ""}" placeholder="e.g. 200"></label>
+      <label class="field"><span>Original language</span><input type="text" data-d="language" value="${esc(s.language || "")}" placeholder="e.g. en"></label>
+      <label class="field"><span>Order</span><select data-d="sort">${[["popularity", "Most popular"], ["rating", "Highest rated"], ["votes", "Most votes"], ["newest", "Newest"], ["oldest", "Oldest"], ["revenue", "Highest box office"]].map(([k, v]) => `<option value="${k}" ${(s.sort || "popularity") === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+      <label class="field"><span>How many to check</span><input type="number" min="20" max="2000" data-d="limit" value="${s.limit || 250}"></label>
+    </div>
+    <p class="small muted" style="margin:0">Searches all of TMDB, then keeps what's in your library. Tip: a minimum vote count keeps obscure titles out of "highest rated".</p>`;
+  wrap.addEventListener("click", (e) => {
+    const c = e.target.closest("[data-chip]"); if (!c) return;
+    c.classList.toggle("on");
+    s[c.dataset.chip] = $$(`[data-chip="${c.dataset.chip}"].on`, wrap).map((x) => x.dataset.v);
+    onChange();
+  });
+  $$("input[type=radio]", wrap).forEach((r) => (r.onchange = () => { s.genres_mode = r.value; onChange(); }));
+  $$("[data-d]", wrap).forEach((i) => i.addEventListener("change", () => {
+    const k = i.dataset.d, v = i.value.trim();
+    if (!v) delete s[k];
+    else if (k === "keywords" || k === "companies") s[k] = v.split(",").map((x) => x.trim()).filter(Boolean);
+    else if (k === "date_from") s[k] = `${v}-01-01`;
+    else if (k === "date_to") s[k] = `${v}-12-31`;
+    else if (["min_rating"].includes(k)) s[k] = parseFloat(v);
+    else if (["min_votes", "limit"].includes(k)) s[k] = parseInt(v, 10);
+    else s[k] = v;
+    onChange();
+  }));
+  return wrap;
 }
 
 // ---------------------------------------------------------------------------
@@ -950,6 +1038,10 @@ async function viewEditor(id, params) {
         syncWarn();
         body.appendChild(warn);
         body.appendChild(filterForm(s.filters, opts, () => { syncWarn(); changed(); }));
+      } else if (s.type === "tmdb" && s.list === "discover") {
+        body.innerHTML = `<label class="field"><span>Which list</span><select data-f="list">${Object.entries(m.tmdb_lists).map(([k, v]) => `<option value="${k}" ${s.list === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
+        body.appendChild(discoverForm(s, changed));
+        if (!(S.status.has_tmdb || S.status.demo)) body.insertAdjacentHTML("beforeend", '<p class="small danger">Add a TMDB key in <a href="#/settings">Settings</a> first.</p>');
       } else if (s.type === "tmdb") {
         const needsId = ["list", "collection", "keyword"].includes(s.list);
         body.innerHTML = `<div class="grid2"><label class="field"><span>Which list</span><select data-f="list">${Object.entries(m.tmdb_lists).map(([k, v]) => `<option value="${k}" ${s.list === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>

@@ -155,7 +155,11 @@ def meta():
                       "manual": "Only when I click Build"},
         "tmdb_lists": {k: v[0] for k, v in TMDB_LISTS.items()} | {
             "list": "A TMDB list (by link or ID)", "collection": "A TMDB collection (e.g. a franchise)",
-            "keyword": "Movies with a TMDB keyword"},
+            "keyword": "Movies with a TMDB keyword",
+            "discover": "TMDB search (genres, keywords, years, rating…)"},
+        "tmdb_genres": ["Action", "Adventure", "Animation", "Biography", "Comedy", "Crime", "Documentary", "Drama",
+                        "Family", "Fantasy", "History", "Horror", "Music", "Musical", "Mystery", "Romance",
+                        "Science Fiction", "Sport", "Thriller", "War", "Western"],
         "trakt_charts": TRAKT_CHARTS,
         "filter_keys": FILTER_KEYS,
         "season_presets": seasons.PRESETS,
@@ -579,6 +583,49 @@ def set_order(lib_key: str, body: dict = Body(...)):
             log.warning("Couldn't set sort title for %s: %s", rule["name"], e)
             failed.append(rule["name"])
     return {"applied": applied, "waiting": waiting, "failed": failed}
+
+
+_job: dict = {"running": False, "done": 0, "total": 0, "current": None, "ok": 0, "errors": 0, "finished": None}
+_job_lock = threading.Lock()
+
+
+@app.post("/api/build-drafts")
+def build_drafts(body: dict = Body(default={})):
+    """Build drafts in the background (an import can bring in hundreds). Poll /api/job for progress."""
+    lib = str(body.get("library") or "")
+    ids = [c["id"] for c in db.list_collections()
+           if c["rule"].get("draft") and (not lib or c["rule"]["library"] == lib)]
+    if not ids:
+        raise HTTPException(400, "There are no drafts to build.")
+    b = backend()
+    with _job_lock:
+        if _job["running"]:
+            raise HTTPException(409, "A batch build is already running.")
+        _job.update(running=True, done=0, total=len(ids), current=None, ok=0, errors=0, finished=None)
+
+    def run():
+        try:
+            for cid in ids:
+                row = db.get_collection(cid)
+                if not row or not row["rule"].get("draft"):
+                    _job["done"] += 1
+                    continue
+                _job["current"] = row["rule"]["name"]
+                res = rules.run_collection(cid, b)
+                if res.get("status") == "error":
+                    _job["errors"] += 1
+                else:
+                    _job["ok"] += 1
+                _job["done"] += 1
+        finally:
+            _job.update(running=False, current=None, finished=time.time())
+    threading.Thread(target=run, daemon=True).start()
+    return dict(_job)
+
+
+@app.get("/api/job")
+def job_status():
+    return dict(_job)
 
 
 @app.post("/api/run-all")

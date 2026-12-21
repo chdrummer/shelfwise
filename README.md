@@ -88,7 +88,9 @@ services:
 | `templates` with `<<variables>>` | expanded |
 | `config.yml` `- default: genre / decade / studio / network / content_rating_* / basic / tmdb / trakt` | matching starter pack |
 | `radarr_add_missing`, `sonarr_add_missing` | "Send missing titles" turned on (10 per build) |
-| `imdb_*`, `letterboxd_*`, `anidb_*`, `mal_*`, `tautulli_*`, posters, overlays, labels, other Radarr/Sonarr options | listed as "not supported yet" |
+| `imdb_search` | rebuilt as a TMDB search (genres, keywords, years, rating, votes, language, studio); award searches aren't possible |
+| `collection`, `filepath` filters, `filters:` lists | supported |
+| `imdb_list`, `letterboxd_*`, `anidb_*`, `mal_*`, `tautulli_*`, posters, overlays, labels, other Radarr/Sonarr options | listed as "not supported yet" |
 
 Shelfwise is happy to run alongside Kometa. If you keep using Kometa for overlays and metadata, just don't let both manage the same collection.
 
@@ -105,7 +107,8 @@ API docs: `http://localhost:8765/api/docs`.
 
 ## Roadmap ideas
 
-- IMDb and Letterboxd lists
+- Letterboxd lists and IMDb lists
+- Trakt sign-in (personal recommendations)
 
 ## License
 

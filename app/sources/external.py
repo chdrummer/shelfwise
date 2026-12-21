@@ -33,6 +33,25 @@ TMDB_LISTS = {
 }
 
 
+# TMDB genre ids. IMDb-only genres (Biography, Musical, Sport…) are matched as keywords instead.
+TMDB_GENRES = {
+    "movie": {"action": 28, "adventure": 12, "animation": 16, "comedy": 35, "crime": 80, "documentary": 99,
+              "drama": 18, "family": 10751, "fantasy": 14, "history": 36, "horror": 27, "music": 10402,
+              "mystery": 9648, "romance": 10749, "science fiction": 878, "sci-fi": 878, "tv movie": 10770,
+              "thriller": 53, "war": 10752, "western": 37},
+    "tv": {"action": 10759, "adventure": 10759, "action & adventure": 10759, "animation": 16, "comedy": 35,
+           "crime": 80, "documentary": 99, "drama": 18, "family": 10751, "kids": 10762, "mystery": 9648,
+           "news": 10763, "reality": 10764, "science fiction": 10765, "sci-fi": 10765, "fantasy": 10765,
+           "sci-fi & fantasy": 10765, "soap": 10766, "talk": 10767, "war": 10768, "war & politics": 10768,
+           "western": 37},
+}
+GENRE_AS_KEYWORD = {"biography": "biography", "musical": "musical", "sport": "sport", "sports": "sport",
+                    "film-noir": "film noir", "film noir": "film noir", "history": None}
+DISCOVER_SORTS = {"popularity": "popularity.desc", "rating": "vote_average.desc", "newest": "{date}.desc",
+                  "oldest": "{date}.asc", "votes": "vote_count.desc", "revenue": "revenue.desc"}
+_name_cache: dict = {}
+
+
 def _tmdb_client(key: str) -> httpx.Client:
     if not key:
         raise SourceError("Add a TMDB API key in Settings to use TMDB lists.")
@@ -92,6 +111,8 @@ def tmdb(source: dict, media: str, key: str) -> list[dict]:
             data = get(f"/collection/{_id_from(source.get('id'))}")
             parts = sorted(data.get("parts", []), key=lambda r: r.get("release_date") or "9999")
             out = [_tmdb_row(r) for r in parts]
+        elif kind == "discover":
+            out = _discover(get, source, m, limit)
         elif kind == "keyword":
             kid = str(source.get("id") or "").strip()
             if not re.search(r"\d", kid):  # a keyword name: look it up
@@ -111,6 +132,77 @@ def tmdb(source: dict, media: str, key: str) -> list[dict]:
         else:
             raise SourceError(f"Unknown TMDB list type '{kind}'.")
     return out[:limit] if kind not in ("list", "collection") else out
+
+
+def _lookup_ids(get, kind: str, names: list[str]) -> list[str]:
+    """Keyword or company names → TMDB ids (exact name match first, cached)."""
+    ids = []
+    for raw in names:
+        name = str(raw).strip()
+        if not name:
+            continue
+        if name.isdigit():
+            ids.append(name)
+            continue
+        q = name.replace("-", " ") if kind == "keyword" else name
+        ck = (kind, q.lower())
+        if ck not in _name_cache:
+            found = get(f"/search/{kind}", query=q).get("results", [])
+            exact = [r for r in found if r.get("name", "").lower() == q.lower()]
+            pick = exact[:3] if kind == "company" else exact[:1]
+            if not pick and found:
+                pick = found[:1]
+            _name_cache[ck] = [str(r["id"]) for r in pick]
+        ids.extend(_name_cache[ck])
+    return list(dict.fromkeys(ids))
+
+
+def _discover(get, s: dict, m: str, limit: int) -> list[dict]:
+    """TMDB Discover from readable settings: genres, keywords, companies, dates, rating, votes, language."""
+    gmap = TMDB_GENRES[m]
+    date = "primary_release_date" if m == "movie" else "first_air_date"
+    params: dict = {"include_adult": "false"}
+    genre_ids, keyword_names = [], list(s.get("keywords") or [])
+    for g in s.get("genres") or []:
+        gl = str(g).lower()
+        if gl in gmap:
+            genre_ids.append(str(gmap[gl]))
+        elif GENRE_AS_KEYWORD.get(gl):
+            keyword_names.append(GENRE_AS_KEYWORD[gl])
+    if genre_ids:
+        params["with_genres"] = ("|" if s.get("genres_mode") == "any" else ",").join(dict.fromkeys(genre_ids))
+    without = [str(gmap[str(g).lower()]) for g in s.get("without_genres") or [] if str(g).lower() in gmap]
+    if without:
+        params["without_genres"] = ",".join(without)
+    if keyword_names:
+        kids = _lookup_ids(get, "keyword", keyword_names)
+        if not kids:
+            raise SourceError(f"TMDB has no keywords matching {', '.join(keyword_names)}.")
+        params["with_keywords"] = "|".join(kids)
+    if s.get("companies"):
+        cids = _lookup_ids(get, "company", s["companies"])
+        if not cids:
+            raise SourceError(f"TMDB has no company called {', '.join(s['companies'])}.")
+        params["with_companies"] = "|".join(cids)
+    if s.get("date_from"):
+        params[f"{date}.gte"] = str(s["date_from"])
+    if s.get("date_to"):
+        params[f"{date}.lte"] = str(s["date_to"])
+    if s.get("min_rating"):
+        params["vote_average.gte"] = float(s["min_rating"])
+    if s.get("min_votes"):
+        params["vote_count.gte"] = int(s["min_votes"])
+    if s.get("language"):
+        params["with_original_language"] = str(s["language"])
+    params["sort_by"] = DISCOVER_SORTS.get(s.get("sort") or "popularity", "popularity.desc").format(date=date)
+    out, page = [], 1
+    while len(out) < limit and page <= 100:
+        data = get(f"/discover/{m}", page=page, **params)
+        out.extend(_tmdb_row(r) for r in data.get("results", []))
+        if page >= min(data.get("total_pages", 1), 500):
+            break
+        page += 1
+    return out[:limit]
 
 
 # ---- MDBList --------------------------------------------------------------
@@ -308,6 +400,15 @@ def describe(source: dict) -> str:
         k = source.get("list")
         if k in TMDB_LISTS:
             return f"TMDB · {TMDB_LISTS[k][0]}"
+        if k == "discover":
+            bits = [", ".join(source.get("genres") or [])]
+            if source.get("keywords"):
+                bits.append("keywords: " + ", ".join(source["keywords"][:3]) + ("…" if len(source["keywords"]) > 3 else ""))
+            if source.get("companies"):
+                bits.append(", ".join(source["companies"]))
+            if source.get("date_from") or source.get("date_to"):
+                bits.append(f"{str(source.get('date_from') or '')[:4]}–{str(source.get('date_to') or '')[:4]}")
+            return "TMDB search · " + (" · ".join(b for b in bits if b) or "everything")
         return f"TMDB {k} {source.get('id', '')}".strip()
     if t == "mdblist":
         return f"MDBList · {source['name']}" if source.get("name") else "MDBList list"

@@ -239,6 +239,13 @@ details.more[open] summary { margin-bottom: 10px; }
 .season-ed { border-top: 1px solid var(--line); padding-top: 14px; }
 .season-ed select { width: auto; flex: 1; }
 
+/* batch build progress */
+#job-bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 40; width: min(520px, calc(100vw - 28px));
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; box-shadow: 0 12px 36px rgba(0,0,0,.5); }
+.job-text { font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 8px; }
+.job-track { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.job-track i { display: block; height: 100%; background: var(--accent); transition: width .4s; }
+
 /* arrange */
 .arrange { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ar-row { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line);

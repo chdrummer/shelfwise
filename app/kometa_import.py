@@ -204,7 +204,7 @@ def _expand_template(col: dict, templates: dict, name: str, notes: list) -> dict
     if last_params:
         own = _fill(own, last_params, set())
     merged.update(own)
-    if re.search(r"<<\w+>>", str(merged)):
+    if re.search(r"<<[\w.]+>>", str(merged)):
         notes.append("Some template variables couldn't be filled in.")
     return merged
 
@@ -216,7 +216,7 @@ def _fill(value, params: dict, optional: set):
     """Substitute <<vars>>. Anything that uses an optional var that wasn't given is dropped,
     the way Kometa does it."""
     if isinstance(value, str):
-        used = re.findall(r"<<(\w+)>>", value)
+        used = re.findall(r"<<([\w.]+)>>", value)
         if any(u in optional and u not in params for u in used):
             return _DROP
         for pk, pv in params.items():
@@ -237,6 +237,72 @@ def _fill(value, params: dict, optional: set):
             out[k2] = v2
         return out
     return value
+
+
+IMDB_SORTS = {"rating.desc": "rating", "popularity.asc": "popularity", "popularity.desc": "popularity",
+              "release.desc": "newest", "release.asc": "oldest", "votes.desc": "votes",
+              "title.asc": "popularity", "boxoffice.desc": "revenue"}
+
+
+def _split(v) -> list:
+    out = []
+    for x in _as_list(v):
+        out.extend(p.strip() for p in str(x).split(",") if p.strip())
+    return out
+
+
+def _imdb_search_to_tmdb(block: dict, name: str, notes: list) -> Optional[dict]:
+    """Rebuild a Kometa imdb_search as a TMDB Discover source (IMDb has no API)."""
+    if not isinstance(block, dict):
+        return None
+    if any(k.split(".")[0] == "event" for k in block):
+        notes.append("IMDb award searches can't be rebuilt from TMDB (it has no award data). "
+                     "Point this collection at an award list on MDBList or Trakt instead.")
+        return None
+    s: dict = {"type": "tmdb", "list": "discover"}
+    left_out = []
+    for k, v in block.items():
+        k = str(k)
+        if v in (None, ""):
+            continue
+        if k == "genre":
+            s["genres"] = _split(v)
+        elif k == "genre.any":
+            s["genres"] = s.get("genres", []) + _split(v)
+            s["genres_mode"] = "any"
+        elif k == "genre.not":
+            s["without_genres"] = _split(v)
+        elif k in ("keyword", "keyword.any"):
+            s["keywords"] = s.get("keywords", []) + [x.replace("-", " ") for x in _split(v)]
+        elif k == "rating.gte":
+            s["min_rating"] = float(v)
+        elif k == "votes.gte":
+            s["min_votes"] = max(1, round(int(v) / 10))
+        elif k == "release.after":
+            s["date_from"] = str(v)
+        elif k == "release.before":
+            s["date_to"] = str(v)
+        elif k == "language":
+            s["language"] = _split(v)[0]
+        elif k == "sort_by":
+            s["sort"] = IMDB_SORTS.get(str(v).lower(), "popularity")
+        elif k == "limit":
+            s["limit"] = int(v)
+        elif k == "company":
+            s["companies"] = [name]
+            notes.append(f"IMDb company IDs were swapped for TMDB's companies named “{name}”; check the preview.")
+        elif k in ("type",):
+            continue
+        else:
+            left_out.append(k)
+    if left_out:
+        notes.append("Left out IMDb search options: " + ", ".join(left_out) + ".")
+    if s.get("min_votes"):
+        notes.append("Vote minimum scaled to TMDB (about a tenth of IMDb's vote counts).")
+    if len(_split(block.get("keyword"))) > 1:
+        notes.append("TMDB matches any of these keywords (IMDb required all of them).")
+    s.setdefault("limit", 250)
+    return s
 
 
 def convert_collection(name: str, col: dict, templates: dict) -> dict:
@@ -261,6 +327,13 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
         elif k in ("tmdb_collection", "tmdb_collection_details", "tmdb_movie_collection"):
             rule["sources"].extend({"type": "tmdb", "list": "collection", "id": i} for i in _ids(val))
             rule.setdefault("sort", "source")
+        elif k == "imdb_search":
+            for block in (val if isinstance(val, list) else [val]):
+                src = _imdb_search_to_tmdb(block, rule["name"], notes)
+                if src:
+                    rule["sources"].append(src)
+                    notes.append("Rebuilt with TMDB's search (IMDb has no API), so results will be close "
+                                 "to Kometa's but not identical.")
         elif k in ("tmdb_list", "tmdb_list_details"):
             rule["sources"].extend({"type": "tmdb", "list": "list", "id": i} for i in _ids(val))
         elif k in TMDB_CHARTS:
@@ -370,7 +443,7 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
         notes.insert(0, f"Source '{b}' isn't supported yet.")
     info_only = ("Poster file not imported", "Built as a regular collection", "MDBList sort",
                  "Labels aren't", "This collection has no source")
-    if not rule["sources"] and not any(n.startswith(("Source", "Trakt chart", "Template")) for n in notes):
+    if not rule["sources"] and not any(n.startswith(("Source", "Trakt chart", "Template", "IMDb award")) for n in notes):
         notes.insert(0, "This collection has no source in the file (maybe it's commented out), so there's nothing to build.")
     whole_library = any(s.get("type") == "plex" and not s.get("filters") for s in rule["sources"]) \
         and not rule.get("filters") and any(n.startswith("Skipped filter") for n in notes)
