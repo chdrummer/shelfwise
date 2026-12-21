@@ -10,7 +10,7 @@ from typing import Optional
 FILTER_KEYS = [
     "genres", "genre_mode", "year_min", "year_max", "decade", "studio", "actor",
     "director", "content_rating", "unwatched", "watched", "added_within_days",
-    "min_rating", "title_contains", "audio_language",
+    "min_rating", "title_contains", "audio_language", "collection", "path_contains",
 ]
 
 SORTS = {
@@ -55,6 +55,8 @@ class Item:
     actors: list = field(default_factory=list)
     directors: list = field(default_factory=list)
     released: Optional[str] = None     # "YYYY-MM-DD"
+    collections: list = field(default_factory=list)
+    paths: list = field(default_factory=list)
 
     def card(self) -> dict:
         return {"key": self.key, "title": self.title, "year": self.year,
@@ -125,6 +127,12 @@ def matches(item: Item, f: dict, now: Optional[float] = None) -> bool:
     if "min_rating" in f and (item.rating is None or item.rating < float(f["min_rating"])):
         return False
     if f.get("title_contains") and str(f["title_contains"]).lower() not in item.title.lower():
+        return False
+    cols = _lower_list(f.get("collection"))
+    if cols and not any(c.lower() in cols for c in item.collections):
+        return False
+    paths = _lower_list(f.get("path_contains"))
+    if paths and not any(p in fp.lower() for p in paths for fp in item.paths):
         return False
     # audio_language needs media details only Plex has; it is applied by Plex's own search.
     return True

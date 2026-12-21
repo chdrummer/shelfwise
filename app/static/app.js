@@ -104,6 +104,8 @@ function sourceLabel(s) {
     if (f.min_rating) bits.push(`★ ${f.min_rating}+`);
     if (f.title_contains) bits.push(`“${f.title_contains}”`);
     if (f.audio_language) bits.push(`${[].concat(f.audio_language)[0]} audio`);
+    if (f.collection) bits.push(`in “${[].concat(f.collection).join("”/“")}”`);
+    if (f.path_contains) bits.push(`path ${[].concat(f.path_contains).join(" / ")}`);
     return "Library" + (bits.length ? ": " + bits.join(", ") : ": everything");
   }
   if (s.type === "tmdb") {
@@ -431,11 +433,14 @@ function filterForm(f, opts, onChange, { compact = false } = {}) {
       <label class="field"><span>Watched?</span><select data-k="watch"><option value="">Doesn't matter</option><option value="unwatched" ${watch === "unwatched" ? "selected" : ""}>Unwatched only</option><option value="watched" ${watch === "watched" ? "selected" : ""}>Watched only</option></select></label>
       ${compact ? "" : `<label class="field"><span>Actor</span><input type="text" data-k="actor" value="${esc([].concat(f.actor || []).join(", "))}" placeholder="Name, or several separated by commas"></label>
       <label class="field"><span>Director</span><input type="text" data-k="director" value="${esc([].concat(f.director || []).join(", "))}"></label>
+      <label class="field"><span>Already in collection</span><input type="text" data-k="collection" list="dl-cols" value="${esc([].concat(f.collection || []).join(", "))}" placeholder="e.g. Popular Movies"></label>
+      <label class="field"><span>File path contains</span><input type="text" data-k="path_contains" value="${esc([].concat(f.path_contains || []).join(", "))}" placeholder="e.g. /mnt/movies-family"></label>
       <label class="field"><span>Audio language</span><input type="text" data-k="audio_language" value="${esc([].concat(f.audio_language || []).join(", "))}" placeholder="e.g. English"></label>`}
       <label class="field"><span>Minimum rating (0–10)</span><input type="number" step="0.5" min="0" max="10" data-k="min_rating" value="${esc(f.min_rating || "")}" placeholder="e.g. 7"></label>
       <label class="field"><span>Added to Plex</span><select data-k="added_within_days"><option value="">Any time</option>${[7, 14, 30, 90, 180, 365].map((d) => `<option value="${d}" ${String(f.added_within_days) === String(d) ? "selected" : ""}>In the last ${d} days</option>`).join("")}</select></label>
       ${ratings.length ? `<div class="wide"><span class="small muted">Content rating</span><div class="chips" data-k="content_rating">${ratings.map((r) => `<button type="button" class="chip ${sel(f.content_rating, r.name) ? "on" : ""}" data-v="${esc(r.name)}">${esc(r.name)}</button>`).join("")}</div></div>` : ""}
     </div>
+    <datalist id="dl-cols">${(S.collections || []).map((c) => `<option value="${esc(c.rule.name)}">`).join("")}</datalist>
     <datalist id="dl-studios">${(opts.studios || []).map((s) => `<option value="${esc(s.name)}">`).join("")}</datalist>`;
   const list = (v) => v.split(",").map((s) => s.trim()).filter(Boolean);
   $$(".chips[data-k]", wrap).forEach((box) => {
@@ -454,7 +459,7 @@ function filterForm(f, opts, onChange, { compact = false } = {}) {
       const k = el.dataset.k, v = el.value.trim();
       if (k === "watch") { delete f.unwatched; delete f.watched; if (v) f[v] = true; }
       else if (!v) delete f[k];
-      else if (["studio", "actor", "director", "audio_language"].includes(k)) f[k] = list(v);
+      else if (["studio", "actor", "director", "audio_language", "collection", "path_contains"].includes(k)) f[k] = list(v);
       else if (["decade", "year_min", "year_max", "added_within_days"].includes(k)) f[k] = parseInt(v, 10);
       else if (k === "min_rating") f[k] = parseFloat(v);
       else f[k] = v;

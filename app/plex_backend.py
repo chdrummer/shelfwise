@@ -75,6 +75,8 @@ def _json_item(m: dict) -> Item:
         added_at=float(m["addedAt"]) if m.get("addedAt") else None, watched=watched,
         actors=_tags(m, "Role"), directors=_tags(m, "Director"),
         released=m.get("originallyAvailableAt"),
+        collections=_tags(m, "Collection"),
+        paths=[p.get("file") for md in (m.get("Media") or []) for p in (md.get("Part") or []) if p.get("file")],
     )
 
 
@@ -116,6 +118,9 @@ def plex_filters(f: dict) -> dict:
         parts.append({"title": str(f["title_contains"])})
     if f.get("audio_language"):
         parts.append({"audioLanguage": _as_list(f["audio_language"])})
+    if f.get("collection"):
+        parts.append({"collection": _as_list(f["collection"])})
+    # path_contains has no Plex filter; it is applied afterwards in Python.
     if not parts:
         return {}
     return {"and": parts}
@@ -171,6 +176,12 @@ class PlexBackend(Backend):
         return out
 
     def search(self, lib_key: str, filters: dict) -> list[Item]:
+        found = self._search(lib_key, filters)
+        if filters.get("path_contains"):
+            found = [i for i in found if matches(i, {"path_contains": filters["path_contains"]})]
+        return found
+
+    def _search(self, lib_key: str, filters: dict) -> list[Item]:
         sec = self._section(lib_key)
         adv = plex_filters(filters)
         if not adv:

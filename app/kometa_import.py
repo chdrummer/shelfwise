@@ -120,6 +120,10 @@ def _filters_from(attrs: dict, notes: list) -> dict:
                 f["added_within_days"] = int(val)
             elif base in ("audience_rating", "critic_rating", "user_rating") and mod in ("gte", "gt"):
                 f["min_rating"] = float(val)
+            elif base == "collection" and mod in ("", "is"):
+                f["collection"] = [str(x) for x in _as_list(val)]
+            elif base == "filepath" and mod in ("", "is", "begins", "regex") and mod != "regex":
+                f["path_contains"] = [str(x) for x in _as_list(val)]
             elif base == "audio_language" and mod in ("", "is"):
                 f["audio_language"] = [str(x) for x in _as_list(val)]
             elif base == "title" and mod in ("", "is"):
@@ -146,7 +150,7 @@ def _search_sources(block, notes: list) -> tuple[list, Optional[str], Optional[i
         if "all" in block:
             sub = block["all"] or {}
             nested = {k: v for k, v in sub.items() if k in ("any", "all")}
-            if nested:
+            if any(isinstance(v, dict) and len(v) > 1 for v in nested.values()):
                 notes.append("Nested any/all groups were flattened; check the preview.")
             flat = {k: v for k, v in sub.items() if k not in ("any", "all")}
             for v in nested.values():
@@ -163,7 +167,7 @@ def _search_sources(block, notes: list) -> tuple[list, Optional[str], Optional[i
                     continue
                 vals = _as_list(v)
                 if k.split(".")[0] in ("genre", "studio", "actor", "director", "content_rating", "network",
-                                       "audio_language"):
+                                       "audio_language", "collection"):
                     sources.append({"type": "plex", "filters": _filters_from({k: vals}, notes)})
                 else:
                     for one in vals:
@@ -322,8 +326,17 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
                         notes.append("Trakt chart filters (countries, languages…) were left out.")
                 else:
                     notes.append(f"Trakt chart '{chart}' needs a Trakt sign-in, which isn't supported yet.")
-        elif k == "filters" and isinstance(val, dict):
-            rule["filters"] = _filters_from(val, notes)
+        elif k == "filters" and isinstance(val, (dict, list)):
+            merged_f: dict = {}
+            for part in (val if isinstance(val, list) else [val]):
+                if not isinstance(part, dict):
+                    continue
+                for fk, fv in _filters_from(part, notes).items():
+                    if isinstance(fv, list) and isinstance(merged_f.get(fk), list):
+                        merged_f[fk] = merged_f[fk] + [x for x in fv if x not in merged_f[fk]]
+                    else:
+                        merged_f[fk] = fv
+            rule["filters"] = merged_f
         elif k == "sync_mode":
             rule["mode"] = "append" if str(val).lower() == "append" else "sync"
         elif k == "summary":
@@ -344,6 +357,8 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
             rule["name"] = str(val)
         elif k.startswith(KNOWN_UNSUPPORTED) or k.endswith(("_list", "_chart")):
             skipped_builders.append(k)
+        elif k.split(".")[0] in ("label", "item_label"):
+            notes.append("Labels aren't carried over.")
         elif k in ("file_poster", "url_poster", "tmdb_poster", "poster"):
             notes.append("Poster file not imported: pick a poster style or upload the image in the editor.")
         elif k in COSMETIC or k.startswith(("item_", "url_", "file_")):
@@ -353,8 +368,15 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
 
     for b in skipped_builders:
         notes.insert(0, f"Source '{b}' isn't supported yet.")
-    info_only = ("Poster file not imported", "Built as a regular collection", "MDBList sort")
-    if not rule["sources"]:
+    info_only = ("Poster file not imported", "Built as a regular collection", "MDBList sort",
+                 "Labels aren't", "This collection has no source")
+    if not rule["sources"] and not any(n.startswith(("Source", "Trakt chart", "Template")) for n in notes):
+        notes.insert(0, "This collection has no source in the file (maybe it's commented out), so there's nothing to build.")
+    whole_library = any(s.get("type") == "plex" and not s.get("filters") for s in rule["sources"]) \
+        and not rule.get("filters") and any(n.startswith("Skipped filter") for n in notes)
+    if whole_library:
+        notes.insert(0, "Without the skipped filter this would hold your whole library, so it isn't imported.")
+    if not rule["sources"] or whole_library:
         status = "unsupported"
     elif any(not n.startswith(info_only) for n in notes):
         status = "partial"
@@ -384,10 +406,20 @@ def parse_files(files: list[dict]) -> dict:
 
     collections, packs, libraries, file_refs = [], [], [], []
     for fname, data in docs:
+        # Kometa templates belong to their own file; files often reuse names like "plex".
+        local = {**templates, **(data.get("templates") or {})}
         for name, col in (data.get("collections") or {}).items():
-            c = convert_collection(str(name), col if isinstance(col, dict) else {}, templates)
+            c = convert_collection(str(name), col if isinstance(col, dict) else {}, local)
             c["file"] = fname
             collections.append(c)
+        for name, dyn in (data.get("dynamic_collections") or {}).items():
+            kind = (dyn or {}).get("type", "?") if isinstance(dyn, dict) else "?"
+            note = f"Dynamic collections ('{kind}') aren't supported yet."
+            if kind == "tmdb_collection":
+                note += (" Plex can make franchise collections itself: in the library's advanced settings, "
+                         "set a minimum automatic collection size.")
+            collections.append({"name": f"{name} (dynamic)", "status": "unsupported", "notes": [note],
+                                "rule": {"name": str(name), "sources": [], "draft": True}, "file": fname})
         # config.yml
         for lib_name, lib in (data.get("libraries") or {}).items():
             libraries.append(str(lib_name))

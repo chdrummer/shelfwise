@@ -123,3 +123,23 @@ collections:
     rr = c["Random"]["rule"]
     assert rr["sources"] == [{"type": "plex", "filters": {"audio_language": ["English", "english"]}}]
     assert rr["sort"] == "random" and rr["limit"] == 250
+
+
+def test_templates_are_per_file_and_collection_filters():
+    a = "templates:\n  plex:\n    sort_title: \"+010_<<collection_name>>\"\ncollections:\n  A:\n    template: {name: plex}\n    plex_all: true\n    filters:\n      - filepath: /mnt/fam\n      - filepath: /mnt/fam4k\n"
+    b = "templates:\n  plex:\n    sort_title: \"+020_<<collection_name>>\"\ncollections:\n  B:\n    template: {name: plex}\n    smart_filter:\n      all:\n        collection: \"A\"\n        unplayed: true\n"
+    res = parse_files([{"name": "a.yml", "content": a}, {"name": "b.yml", "content": b}])
+    c = {x["name"]: x for x in res["collections"]}
+    assert c["A"]["rule"]["sort_title"] == "+010_A" and c["B"]["rule"]["sort_title"] == "+020_B"
+    assert c["A"]["rule"]["filters"] == {"path_contains": ["/mnt/fam", "/mnt/fam4k"]}
+    assert c["B"]["rule"]["sources"][0]["filters"] == {"collection": ["A"], "unwatched": True}
+
+
+def test_skipped_filter_never_imports_whole_library():
+    c = convert_collection("X", {"plex_all": True, "filters": {"resolution": "4K"}}, {})
+    assert c["status"] == "unsupported" and "whole library" in c["notes"][0]
+
+
+def test_dynamic_collections_are_reported():
+    res = parse_files([{"name": "d.yml", "content": "dynamic_collections:\n  TMDb Collections:\n    type: tmdb_collection\n"}])
+    assert res["collections"][0]["status"] == "unsupported"
