@@ -106,7 +106,6 @@ API docs: `http://localhost:8765/api/docs`.
 
 - Seasonal schedules (show "Halloween" only in October) and pinning to Home
 - IMDb and Letterboxd lists
-- Overlays
 
 ## License
 
