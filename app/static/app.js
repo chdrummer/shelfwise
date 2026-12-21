@@ -333,8 +333,7 @@ async function viewHome() {
     ${!mine.length ? `<div class="card empty-state"><h2>No collections here yet</h2>
         <p class="muted">The quickest start is a starter pack: decades, genres, studios and more, built from what you actually have.</p>
         <div class="row"><a class="btn primary" href="#/packs">Browse starter packs</a><a class="btn" href="#/edit/new">Make my own</a><a class="btn" href="#/import">Import from Kometa</a></div></div>`
-      : `<div class="wall">${shown.map(card).join("")}
-        <a class="wall-add" href="#/packs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><b>Add a starter pack</b><span class="small">Decades, genres, studios</span></a></div>
+      : `<div class="wall">${shown.map(card).join("")}</div>
         ${!shown.length ? '<p class="muted">Nothing matches this filter.</p>' : ""}`}`;
   $$("[data-lib]", app).forEach((b) => (b.onclick = () => { setLib(b.dataset.lib); homeFilter = "all"; viewHome(); }));
   $$("[data-filter]", app).forEach((b) => (b.onclick = () => { homeFilter = b.dataset.filter; viewHome(); }));
