@@ -38,7 +38,7 @@ def normalize(rule: dict) -> dict:
         raise RuleError("Add at least one source.")
     clean = []
     for s in sources:
-        s = dict(s)
+        s = {k: v for k, v in dict(s).items() if not str(k).startswith("_")}  # drop UI-only keys
         if s.get("type") not in SOURCE_TYPES:
             raise RuleError(f"Unknown source type: {s.get('type')}")
         if s["type"] == "plex":
@@ -160,7 +160,8 @@ def preview(rule: dict, backend: Backend, settings: dict) -> dict:
 
 def settings_dict() -> dict:
     return {"tmdb_key": db.get_setting("tmdb_key", ""),
-            "trakt_client_id": db.get_setting("trakt_client_id", "")}
+            "trakt_client_id": db.get_setting("trakt_client_id", ""),
+            "mdblist_key": db.get_setting("mdblist_key", "")}
 
 
 def run_collection(cid: int, backend: Backend) -> dict:

@@ -108,28 +108,89 @@ def tmdb(source: dict, media: str, key: str) -> list[dict]:
 
 # ---- MDBList --------------------------------------------------------------
 
-def mdblist(source: dict, media: str) -> list[dict]:
-    url = str(source.get("url") or "").strip().rstrip("/")
-    m = re.match(r"https?://(www\.)?mdblist\.com/lists/[^/]+/[^/?#]+", url)
-    if not m:
-        raise SourceError("Paste an MDBList list link like https://mdblist.com/lists/user/list-name")
-    r = httpx.get(m.group(0) + "/json", headers=UA, timeout=TIMEOUT, follow_redirects=True)
+MDB_API = "https://api.mdblist.com"
+MDB_URL = re.compile(r"https?://(?:www\.)?mdblist\.com/lists/([^/?#]+)/([^/?#]+)")
+
+
+def _mdb_get(path: str, key: str, **params):
+    r = httpx.get(f"{MDB_API}{path}", params={"apikey": key, **params}, headers=UA, timeout=TIMEOUT)
+    if r.status_code in (401, 403):
+        raise SourceError("MDBList says this API key isn't valid. Copy it from mdblist.com/preferences (API Access).")
+    if r.status_code == 429:
+        raise SourceError("MDBList's daily request limit is used up. It resets tomorrow.")
     if r.status_code == 404:
         raise SourceError("MDBList couldn't find that list (is it public?).")
     r.raise_for_status()
-    data = r.json()
+    return r.json()
+
+
+def _mdb_rows(data, media: str) -> list[dict]:
+    """Normalise MDBList item payloads (API or public JSON) into source rows."""
     if isinstance(data, dict):
-        data = data.get("movies", []) + data.get("shows", []) if "movies" in data else data.get("items", [])
+        if "items" in data and isinstance(data["items"], list):
+            rows = data["items"]
+        else:
+            rows = (data.get("movies") or []) + (data.get("shows") or [])
+    else:
+        rows = data or []
     out = []
-    for row in data:
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
         mt = row.get("mediatype") or row.get("media_type")
         if mt and ((media == "show") != (mt in ("show", "tv"))):
             continue
-        out.append({"tmdb": str(row["id"]) if row.get("id") else None,
-                    "imdb": row.get("imdb_id"), "tvdb": str(row["tvdb_id"]) if row.get("tvdb_id") else None,
-                    "title": row.get("title", "?"), "year": row.get("release_year")})
+        ids = row.get("ids") or {}
+        tmdb = ids.get("tmdb") or row.get("tmdb_id") or row.get("id")
+        tvdb = ids.get("tvdb") or row.get("tvdb_id")
+        out.append({"tmdb": str(tmdb) if tmdb else None,
+                    "imdb": ids.get("imdb") or row.get("imdb_id"),
+                    "tvdb": str(tvdb) if tvdb else None,
+                    "title": row.get("title", "?"), "year": row.get("release_year") or row.get("year")})
+    return out
+
+
+def mdblist(source: dict, media: str, key: str = "") -> list[dict]:
+    url = str(source.get("url") or "").strip().rstrip("/")
+    m = MDB_URL.match(url)
+    list_id = str(source.get("list_id") or "").strip()
+    if not m and not list_id:
+        raise SourceError("Paste an MDBList list link like https://mdblist.com/lists/user/list-name")
+    if key:
+        path = f"/lists/{m.group(1)}/{m.group(2)}/items" if m else f"/lists/{int(list_id)}/items"
+        out = _mdb_rows(_mdb_get(path, key, unified="true"), media)
+    else:
+        r = httpx.get(m.group(0) + "/json", headers=UA, timeout=TIMEOUT, follow_redirects=True)
+        if r.status_code == 404:
+            raise SourceError("MDBList couldn't find that list (is it public?).")
+        if r.status_code in (401, 403):
+            raise SourceError("MDBList wants an API key for this. Add one in Settings.")
+        r.raise_for_status()
+        out = _mdb_rows(r.json(), media)
     limit = source.get("limit")
     return out[: int(limit)] if limit else out
+
+
+def _mdb_list_card(row: dict) -> dict:
+    owner = row.get("user") if isinstance(row.get("user"), dict) else {}
+    user = row.get("user_name") or row.get("username") or owner.get("username") or owner.get("name")
+    slug = row.get("slug")
+    url = f"https://mdblist.com/lists/{user}/{slug}" if user and slug else None
+    mt = row.get("mediatype") or ""
+    return {"id": row.get("id"), "name": row.get("name") or slug or "List", "user": user, "slug": slug,
+            "url": url, "items": row.get("items") or row.get("items_count"),
+            "mediatype": "show" if mt in ("show", "tv") else "movie" if mt == "movie" else "mixed",
+            "dynamic": bool(row.get("dynamic")), "likes": row.get("likes")}
+
+
+def mdblist_lists(key: str, query: str = "") -> list[dict]:
+    """Your own lists (no query) or a search of public lists."""
+    if not key:
+        raise SourceError("Add an MDBList API key in Settings first.")
+    data = _mdb_get("/lists/search", key, query=query) if query else _mdb_get("/lists/user", key)
+    if isinstance(data, dict):
+        data = data.get("lists") or data.get("results") or []
+    return [_mdb_list_card(r) for r in data if isinstance(r, dict)]
 
 
 # ---- Trakt ----------------------------------------------------------------
@@ -192,6 +253,15 @@ def test_service(service: str, key: str) -> str:
             r.raise_for_status()
             top = (r.json().get("results") or [{}])[0]
             return f"TMDB is working. Trending today: {top.get('title', 'something')}."
+        if service == "mdblist":
+            user = _mdb_get("/user", key)
+            name = user.get("username") or user.get("name") if isinstance(user, dict) else None
+            try:
+                count = len(mdblist_lists(key))
+                lists = f"{count} of your lists found" if count != 1 else "1 of your lists found"
+            except SourceError:
+                lists = "connected"
+            return f"MDBList is working{f' for {name}' if name else ''}: {lists}."
         if service == "trakt":
             r = httpx.get("https://api.trakt.tv/movies/trending", params={"limit": 1}, timeout=TIMEOUT,
                           headers={**UA, "trakt-api-version": "2", "trakt-api-key": key})
@@ -204,9 +274,10 @@ def test_service(service: str, key: str) -> str:
     except SourceError:
         raise
     except httpx.HTTPStatusError as e:
-        raise SourceError(f"{service.upper() if service == 'tmdb' else 'Trakt'} answered with an error ({e.response.status_code}). Try again in a minute.")
+        name = {"tmdb": "TMDB", "trakt": "Trakt", "mdblist": "MDBList"}.get(service, service)
+        raise SourceError(f"{name} answered with an error ({e.response.status_code}). Try again in a minute.")
     except httpx.HTTPError as e:
-        name = "TMDB" if service == "tmdb" else "Trakt"
+        name = {"tmdb": "TMDB", "trakt": "Trakt", "mdblist": "MDBList"}.get(service, service)
         raise SourceError(f"Couldn't reach {name} from the container ({e.__class__.__name__}). Check the server's internet/DNS.")
     raise SourceError("Unknown service.")
 
@@ -216,7 +287,7 @@ def fetch(source: dict, media: str, settings: dict) -> list[dict]:
     if t == "tmdb":
         return tmdb(source, media, settings.get("tmdb_key", ""))
     if t == "mdblist":
-        return mdblist(source, media)
+        return mdblist(source, media, settings.get("mdblist_key", ""))
     if t == "trakt":
         return trakt(source, media, settings.get("trakt_client_id", ""))
     raise SourceError(f"Unknown source type '{t}'.")
@@ -232,7 +303,7 @@ def describe(source: dict) -> str:
             return f"TMDB · {TMDB_LISTS[k][0]}"
         return f"TMDB {k} {source.get('id', '')}".strip()
     if t == "mdblist":
-        return "MDBList list"
+        return f"MDBList · {source['name']}" if source.get("name") else "MDBList list"
     if t == "trakt":
         return "Trakt list" if source.get("url") else f"Trakt · {TRAKT_CHARTS.get(source.get('chart'), '')}"
     if t == "items":

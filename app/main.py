@@ -134,6 +134,7 @@ def status():
         "error": _backend_error if b is None and conn else None,
         "has_tmdb": bool(db.get_setting("tmdb_key")),
         "has_trakt": bool(db.get_setting("trakt_client_id")),
+        "has_mdblist": bool(db.get_setting("mdblist_key")),
         "collections": len(db.list_collections()),
     }
 
@@ -242,12 +243,13 @@ def get_settings():
     def mask(v):
         return (v[:4] + "…" + v[-4:]) if v and len(v) > 10 else ("set" if v else "")
     return {"tmdb_key": mask(db.get_setting("tmdb_key", "")),
-            "trakt_client_id": mask(db.get_setting("trakt_client_id", ""))}
+            "trakt_client_id": mask(db.get_setting("trakt_client_id", "")),
+            "mdblist_key": mask(db.get_setting("mdblist_key", ""))}
 
 
 @app.post("/api/settings")
 def save_settings(body: dict = Body(...)):
-    for k in ("tmdb_key", "trakt_client_id"):
+    for k in ("tmdb_key", "trakt_client_id", "mdblist_key"):
         if k in body:
             v = str(body[k] or "").strip()
             if "…" in v:
@@ -261,9 +263,10 @@ def test_settings(body: dict = Body(...)):
     """Check a TMDB key or Trakt Client ID. Uses the typed value, or the saved one if unchanged."""
     from .sources import external
     service = body.get("service")
-    if service not in ("tmdb", "trakt"):
+    settings_key = {"tmdb": "tmdb_key", "trakt": "trakt_client_id", "mdblist": "mdblist_key"}
+    if service not in settings_key:
         raise HTTPException(400, "Unknown service.")
-    setting = "tmdb_key" if service == "tmdb" else "trakt_client_id"
+    setting = settings_key[service]
     key = str(body.get("key") or "").strip()
     if not key or "…" in key:
         key = db.get_setting(setting, "")
@@ -271,6 +274,29 @@ def test_settings(body: dict = Body(...)):
         return {"ok": True, "message": external.test_service(service, key)}
     except external.SourceError as e:
         return {"ok": False, "message": str(e)}
+
+
+@app.get("/api/mdblist/lists")
+def mdblist_lists(q: str = ""):
+    """Your MDBList lists, or a search of public ones, for the editor's picker."""
+    from .sources import external
+    key = db.get_setting("mdblist_key", "")
+    b = backend(required=False)
+    if not key and b is not None and b.demo:  # let the picker be tried in demo mode
+        sample = [("Top Watched Movies of the Week", "garycrawfordgc", "top-watched-movies-of-the-week", 25, "movie"),
+                  ("Latest TV Shows", "garycrawfordgc", "latest-tv-shows", 100, "show"),
+                  ("Halloween Classics", "demo", "halloween-classics", 64, "movie"),
+                  ("Cozy Christmas", "demo", "cozy-christmas", 48, "movie"),
+                  ("Netflix: Top 10", "demo", "netflix-top-10", 20, "mixed")]
+        rows = [{"id": i + 1, "name": n, "user": u, "slug": sl, "url": f"https://mdblist.com/lists/{u}/{sl}",
+                 "items": c, "mediatype": mt, "dynamic": True, "likes": None} for i, (n, u, sl, c, mt) in enumerate(sample)]
+        return [r for r in rows if q.lower() in r["name"].lower()] if q else rows[2:]
+    try:
+        return external.mdblist_lists(key, q.strip())
+    except external.SourceError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"Couldn't reach MDBList ({e.__class__.__name__}).")
 
 
 # ---------------------------------------------------------------------------

@@ -207,6 +207,16 @@ details.more[open] summary { margin-bottom: 10px; }
 .test-result.bad { color: var(--bad); }
 .small-spin { width: 13px; height: 13px; border-width: 2px; }
 
+/* MDBList picker */
+.mdb-lists { display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow-y: auto; }
+.mdb-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; border-radius: 12px; padding: 10px 12px; text-align: left; width: 100%; }
+.mdb-row span:first-child { display: flex; flex-direction: column; min-width: 0; }
+.mdb-row b { font-weight: 600; }
+.mdb-row small, .mdb-chosen small { color: var(--muted); font-size: 12px; }
+.mdb-row.off { opacity: .45; }
+.mdb-chosen { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--accent); border-radius: 12px; margin-bottom: 10px; }
+.mdb-chosen > div { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+
 /* arrange */
 .arrange { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .ar-row { display: flex; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line);

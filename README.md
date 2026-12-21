@@ -20,7 +20,7 @@ The easy way to build and manage Plex collections. No YAML required.
 | Your library | nothing | genre, decade, year range, studio, actor, director, content rating, watched/unwatched, recently added, minimum rating |
 | TMDB | free API key | trending, popular, top rated, now playing, any list, any collection (franchise), keyword |
 | Trakt | free Client ID | trending, popular, most watched this week, anticipated, any public list |
-| MDBList | nothing | any public list link |
+| MDBList | nothing (free key optional) | any public list link; with a key, pick from your own lists or search MDBList |
 | Hand-picked | nothing | search your library and pick titles |
 
 You can combine several sources in one collection (they're merged), then narrow the result with

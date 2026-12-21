@@ -110,7 +110,7 @@ function sourceLabel(s) {
     return short[s.list] ? `${short[s.list]} ${s.id || ""}`.trim() : "TMDB · " + ((m.tmdb_lists || {})[s.list] || s.list);
   }
   if (s.type === "trakt") return s.url ? "Trakt list" : "Trakt · " + ((m.trakt_charts || {})[s.chart] || s.chart);
-  if (s.type === "mdblist") return "MDBList list";
+  if (s.type === "mdblist") return s.name ? `MDBList · ${s.name}` : "MDBList list";
   if (s.type === "items") return `${(s.keys || []).length} hand-picked titles`;
   return s.type;
 }
@@ -206,13 +206,14 @@ function viewSetup(params) {
       <div class="card stack">
         ${keyField("x-tmdb", "tmdb", 'TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a>', "", "Paste your TMDB key")}
         ${keyField("x-trakt", "trakt", 'Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a> (any name, redirect urn:ietf:wg:oauth:2.0:oob)', "", "Paste your Trakt Client ID")}
-        <p class="small muted">MDBList public lists work without a key.</p>
+        ${keyField("x-mdb", "mdblist", 'MDBList API key — <a href="https://mdblist.com/preferences/" target="_blank" rel="noopener">get one free</a> under API Access', "", "Paste your MDBList key")}
+        <p class="small muted">Public MDBList links work without a key. With one, you can pick from your own lists and search others.</p>
         <div class="row end"><button class="ghost" id="x-skip">Skip for now</button><button class="primary" id="x-save">Save and continue</button></div>
       </div></div>`;
     wireKeyTests(app);
     $("#x-skip").onclick = () => (location.hash = "#/setup?step=done");
     $("#x-save").onclick = async () => {
-      await api("POST", "/api/settings", { tmdb_key: $("#x-tmdb").value, trakt_client_id: $("#x-trakt").value });
+      await api("POST", "/api/settings", { tmdb_key: $("#x-tmdb").value, trakt_client_id: $("#x-trakt").value, mdblist_key: $("#x-mdb").value });
       location.hash = "#/setup?step=done";
     };
     return;
@@ -576,13 +577,70 @@ async function postersModal() {
 }
 
 // ---------------------------------------------------------------------------
+// MDBList source picker
+// ---------------------------------------------------------------------------
+function mdbSource(body, s, rule, onPick) {
+  const hasKey = S.status.has_mdblist || S.status.demo;
+  const lib = S.libs.find((l) => l.key === rule.library);
+  s._mode = s._mode || (s.url ? "chosen" : hasKey ? "mine" : "link");
+  const tab = (k, label) => `<button type="button" class="pill ${s._mode === k ? "on" : ""}" data-mode="${k}">${label}</button>`;
+  body.innerHTML = `
+    ${s.name && s.url ? `<div class="mdb-chosen"><div><b>${esc(s.name)}</b><small>${esc(s.url.replace("https://mdblist.com/lists/", ""))}</small></div>
+      <button type="button" class="ghost small" data-mode="${hasKey ? "mine" : "link"}">Change</button></div>` : ""}
+    <div class="${s.name && s.url && s._mode === "chosen" ? "hidden" : ""}">
+      ${hasKey ? `<div class="row" style="gap:6px;margin-bottom:10px">${tab("mine", "My lists")}${tab("search", "Search")}${tab("link", "Paste a link")}</div>` : ""}
+      <div data-pane></div>
+    </div>`;
+  $$("[data-mode]", body).forEach((b) => (b.onclick = () => { s._mode = b.dataset.mode; mdbSource(body, s, rule, onPick); }));
+  const pane = $("[data-pane]", body);
+  const rows = (lists) => {
+    if (!lists.length) return '<p class="small muted">No lists found.</p>';
+    return `<div class="mdb-lists">${lists.map((l, i) => {
+      const off = lib && l.mediatype !== "mixed" && l.mediatype !== lib.type;
+      return `<button type="button" class="mdb-row ${off ? "off" : ""}" data-i="${i}" ${l.url || l.id ? "" : "disabled"}>
+        <span><b>${esc(l.name)}</b><small>${l.user ? `by ${esc(l.user)} · ` : ""}${l.items != null ? `${l.items} items` : ""}${l.dynamic ? " · updates itself" : ""}</small></span>
+        <span class="badge">${l.mediatype === "show" ? "TV" : l.mediatype === "movie" ? "Movies" : "Mixed"}</span></button>`;
+    }).join("")}</div>${lib && lists.some((l) => l.mediatype !== "mixed" && l.mediatype !== lib.type) ? `<p class="small muted" style="margin:6px 0 0">Dimmed lists are for ${lib.type === "movie" ? "TV" : "movies"}, so nothing from them would match this library.</p>` : ""}`;
+  };
+  const wire = (lists) => $$(".mdb-row", pane).forEach((b) => (b.onclick = () => {
+    const l = lists[b.dataset.i];
+    s.url = l.url || ""; s.list_id = l.id; s.name = l.name; s._mode = "chosen";
+    onPick();
+  }));
+  const load = async (q) => {
+    pane.querySelector("[data-results]").innerHTML = '<span class="spinner"></span>';
+    try {
+      const lists = await api("GET", `/api/mdblist/lists${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+      const box = pane.querySelector("[data-results]"); if (!box) return;
+      box.innerHTML = rows(lists); wire(lists);
+    } catch (e) { const box = pane.querySelector("[data-results]"); if (box) box.innerHTML = `<p class="small danger">${esc(e.message)}</p>`; }
+  };
+  if (s._mode === "mine" && hasKey) { pane.innerHTML = '<div data-results></div>'; load(""); }
+  else if (s._mode === "search" && hasKey) {
+    pane.innerHTML = `<input type="search" placeholder="Search MDBList, e.g. horror, Christmas, A24…" data-q><div data-results style="margin-top:10px"></div>`;
+    const q = $("[data-q]", pane);
+    q.oninput = debounce(() => { if (q.value.trim().length > 1) load(q.value.trim()); }, 400);
+    q.focus();
+  } else if (s._mode !== "chosen" || !s.url) {
+    pane.innerHTML = `<label class="field"><span>MDBList list link</span><input type="url" data-link value="${esc(s.url || "")}" placeholder="https://mdblist.com/lists/user/list-name"></label>
+      ${hasKey ? "" : '<p class="small muted" style="margin:6px 0 0">Add an MDBList key in <a href="#/settings">Settings</a> to pick from your own lists or search.</p>'}`;
+    $("[data-link]", pane).addEventListener("change", (e) => {
+      s.url = e.target.value.trim(); delete s.list_id;
+      const m = /mdblist\.com\/lists\/[^/]+\/([^/?#]+)/.exec(s.url);
+      s.name = m ? m[1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "";
+      s._mode = "chosen"; onPick();
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
 // editor
 // ---------------------------------------------------------------------------
 const NEW_SOURCES = {
   plex: { label: "From my library", hint: "Filter by genre, year, studio…", make: () => ({ type: "plex", filters: {} }) },
   tmdb: { label: "TMDB list", hint: "Trending, popular, franchises", make: () => ({ type: "tmdb", list: "trending_week", limit: 50 }) },
   trakt: { label: "Trakt", hint: "Charts or any public list", make: () => ({ type: "trakt", chart: "trending", limit: 50 }) },
-  mdblist: { label: "MDBList", hint: "Any public list link", make: () => ({ type: "mdblist", url: "" }) },
+  mdblist: { label: "MDBList", hint: "Your lists, search, or a link", make: () => ({ type: "mdblist", url: "" }) },
   items: { label: "Hand-pick titles", hint: "Choose exactly what goes in", make: () => ({ type: "items", keys: [], titles: {} }) },
 };
 
@@ -697,7 +755,7 @@ async function viewEditor(id, params) {
           renderSources(); changed();
         }));
       } else if (s.type === "mdblist") {
-        body.innerHTML = `<label class="field"><span>MDBList list link</span><input type="url" data-f="url" value="${esc(s.url || "")}" placeholder="https://mdblist.com/lists/user/list-name"></label>`;
+        mdbSource(body, s, rule, () => { renderSources(); changed(); });
       } else if (s.type === "items") {
         s.titles = s.titles || {};
         body.innerHTML = `<input type="text" placeholder="Search your library…" data-search>
@@ -1019,6 +1077,7 @@ async function viewSettings() {
     <div class="card stack"><h3>List services</h3>
       ${keyField("s-tmdb", "tmdb", 'TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a>', settings.tmdb_key, "Not set")}
       ${keyField("s-trakt", "trakt", 'Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a>', settings.trakt_client_id, "Not set")}
+      ${keyField("s-mdb", "mdblist", 'MDBList API key — <a href="https://mdblist.com/preferences/" target="_blank" rel="noopener">get one free</a> under API Access (optional: public links work without it)', settings.mdblist_key, "Not set")}
       <p class="small muted" style="margin:0">Test checks the key as typed, so you can try it before saving.</p>
       <div class="row end"><button class="primary" id="s-save">Save</button></div>
     </div>
@@ -1029,7 +1088,7 @@ async function viewSettings() {
     <p class="small muted">${esc(APP())} ${esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
   wireKeyTests(app);
   $("#s-save").onclick = async () => {
-    await api("POST", "/api/settings", { tmdb_key: $("#s-tmdb").value, trakt_client_id: $("#s-trakt").value });
+    await api("POST", "/api/settings", { tmdb_key: $("#s-tmdb").value, trakt_client_id: $("#s-trakt").value, mdblist_key: $("#s-mdb").value });
     await refreshStatus(); toast("Saved"); viewSettings();
   };
   $("#reconnect").onclick = async () => { await api("POST", "/api/disconnect"); S.libs = []; S.options = {}; await refreshStatus(); location.hash = "#/setup"; };
