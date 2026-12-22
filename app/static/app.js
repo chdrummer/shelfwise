@@ -160,11 +160,13 @@ async function route() {
     if (!S.meta) S.meta = await api("GET", "/api/meta");
     if (!S.status.connected && !path.startsWith("/setup")) { location.hash = "#/setup"; return; }
     $("#topbar").hidden = path.startsWith("/setup");
-    $$("#nav a").forEach((a) => a.classList.toggle("active", a.getAttribute("href") === "#" + path || (path.startsWith("/edit") && a.dataset.route === "home")));
+    const inHome = ["/", "/new", "/packs", "/import", "/arrange"].includes(path) || path.startsWith("/edit");
+    $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === "home" ? inHome : a.getAttribute("href") === "#" + path));
     if (S.status.connected && !S.libs.length) await loadLibs();
     if (path.startsWith("/setup")) return viewSetup(params);
     if (path === "/") return viewHome();
     if (path.startsWith("/edit/")) return viewEditor(path.split("/")[2], params);
+    if (path === "/new") return viewNew();
     if (path === "/packs") return viewPacks();
     if (path === "/arrange") return viewArrange();
     if (path === "/import") return viewImport();
@@ -348,7 +350,7 @@ async function viewHome() {
         ${mine.length > 1 ? '<a class="btn" href="#/arrange">Arrange</a>' : ""}
         ${counts.all - counts.draft ? '<button id="run-all">Build all</button>' : ""}
         ${counts.draft ? `<button id="build-drafts">Build ${counts.draft} draft${counts.draft === 1 ? "" : "s"}</button>` : ""}
-        <a class="btn primary" href="#/edit/new">+ New collection</a>
+        <a class="btn primary" href="#/new">+ New collection</a>
       </div>
     </section>
     <div class="wall-filters">
@@ -1172,6 +1174,35 @@ async function viewEditor(id, params) {
 }
 
 // ---------------------------------------------------------------------------
+// new collection: choose how to start
+// ---------------------------------------------------------------------------
+function viewNew() {
+  const libName = S.libs.find((l) => l.key === S.lib)?.title || "";
+  const icon = (d) => `<svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  app.innerHTML = `
+    <div class="page-head"><div><a href="#/" class="small">← Collections</a><h1>New collection</h1>
+      <p class="muted" style="margin:0">How do you want to start${libName ? ` in ${esc(libName)}` : ""}?</p></div></div>
+    <div class="start-grid">
+      <a class="start-card featured" href="#/packs">
+        <span class="start-icon">${icon('<rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/><rect x="14" y="15" width="7" height="6" rx="1.5"/>')}</span>
+        <b>Start from a pack</b>
+        <span>Decades, genres, studios, seasonal and what's trending, built from what you actually have. Pick a few and you're done.</span>
+        <em>Quickest</em>
+      </a>
+      <a class="start-card" href="#/edit/new">
+        <span class="start-icon">${icon('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z"/>')}</span>
+        <b>Build my own</b>
+        <span>Pick exactly what goes in: filters on your library, TMDB, Trakt or MDBList lists, or hand-picked titles.</span>
+      </a>
+      <a class="start-card" href="#/import">
+        <span class="start-icon">${icon('<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/>')}</span>
+        <b>Import from Kometa</b>
+        <span>Already use Kometa or Plex Meta Manager? Drop in your YAML files and bring your collections over.</span>
+      </a>
+    </div>`;
+}
+
+// ---------------------------------------------------------------------------
 // arrange (order of collections in Plex)
 // ---------------------------------------------------------------------------
 async function viewArrange() {
@@ -1259,7 +1290,7 @@ async function viewPacks() {
   const have = new Set(cols.filter((c) => c.rule.library === S.lib).map((c) => c.rule.name.toLowerCase()));
   const libName = S.libs.find((l) => l.key === S.lib)?.title || "";
   app.innerHTML = `
-    <div class="page-head"><div><h1>Starter packs</h1><p class="muted" style="margin:0">Built from what's actually in ${esc(libName)}. Untick anything you don't want, peek at any of them, then add.</p></div></div>
+    <div class="page-head"><div><a href="#/new" class="small">← New collection</a><h1>Starter packs</h1><p class="muted" style="margin:0">Built from what's actually in ${esc(libName)}. Untick anything you don't want, peek at any of them, then add.</p></div></div>
     ${libTabs()}
     ${packs.map((p, pi) => `<div class="card pack" data-pack="${pi}">
       <div class="pack-head"><h3>${esc(p.title)}</h3><span class="muted small">${esc(p.description)}</span><span class="spacer"></span>
@@ -1309,7 +1340,7 @@ async function viewPacks() {
 // ---------------------------------------------------------------------------
 async function viewImport() {
   app.innerHTML = `
-    <div class="page-head"><div><h1>Import from Kometa</h1>
+    <div class="page-head"><div><a href="#/new" class="small">← New collection</a><h1>Import from Kometa</h1>
       <p class="muted" style="margin:0">Paste or drop your Kometa (or Plex Meta Manager) files: <code>config.yml</code> and any collection files. Nothing changes in Plex until you build.</p></div></div>
     <div class="card stack">
       <div class="drop" id="drop">Drop .yml files here, or <label style="color:var(--accent);cursor:pointer">choose files<input type="file" id="files" accept=".yml,.yaml,text/yaml" multiple hidden></label>
@@ -1417,6 +1448,7 @@ async function viewSettings() {
       ${runs.length ? `<table class="runs">${runs.map((r) => `<tr><td class="muted" style="white-space:nowrap">${ago(r.started)}</td><td>${esc(r.name)}</td>
         <td class="status-line ${r.status}">${esc(r.message)}</td></tr>`).join("")}</table>` : '<p class="muted">Nothing built yet.</p>'}
     </div>
+    <div class="card row"><div style="flex:1;min-width:200px"><h3 style="margin:0">Import from Kometa</h3><p class="small muted" style="margin:2px 0 0">Bring over collections from your Kometa or Plex Meta Manager files.</p></div><a class="btn" href="#/import">Open import</a></div>
     <p class="small muted">${esc(APP())} ${esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
   wireKeyTests(app);
   arrSettings();
