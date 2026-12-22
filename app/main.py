@@ -409,6 +409,7 @@ def library_options(lib_key: str, fresh: bool = False):
         raise HTTPException(404, "Library not found.")
     if fresh:
         b.invalidate(lib_key)
+        b.all_items(lib_key, fresh=True)
     return b.options(lib_key)
 
 

@@ -154,16 +154,24 @@ class PlexBackend(Backend):
             sec = self._section(lib_key)
             return [_to_item(p) for p in sec.search(libtype=sec.TYPE, includeGuids=True)]
 
-    def _fetch_all_json(self, lib_key: str) -> list[Item]:
-        """Read the whole library as JSON in pages. Much faster than building plexapi objects."""
-        sec = self._section(lib_key)
-        libtype = 2 if sec.TYPE == "show" else 1
-        out, start, page = [], 0, 1000
+    def cache_id(self) -> Optional[str]:
+        return getattr(self.server, "machineIdentifier", None)
+
+    def _libtype(self, lib_key: str) -> int:
+        types = self.__dict__.setdefault("_libtypes", {})
+        if lib_key not in types:
+            types[lib_key] = 2 if self._section(lib_key).TYPE == "show" else 1
+        return types[lib_key]
+
+    def _page_json(self, lib_key: str, extra: Optional[dict] = None) -> tuple[list[Item], Optional[int]]:
+        """Read library rows as JSON in pages. Much faster than building plexapi objects."""
+        out, start, page, total = [], 0, 1000, None
         while True:
+            params = {"type": self._libtype(lib_key), "includeGuids": 1,
+                      "X-Plex-Container-Start": start, "X-Plex-Container-Size": page}
+            params.update(extra or {})
             r = self.session.get(
-                f"{self.url}/library/sections/{int(lib_key)}/all",
-                params={"type": libtype, "includeGuids": 1, "X-Plex-Container-Start": start,
-                        "X-Plex-Container-Size": page},
+                f"{self.url}/library/sections/{int(lib_key)}/all", params=params,
                 headers={"X-Plex-Token": self.token, "Accept": "application/json"}, timeout=60)
             r.raise_for_status()
             mc = r.json().get("MediaContainer", {})
@@ -173,7 +181,35 @@ class PlexBackend(Backend):
             total = mc.get("totalSize")
             if not rows or len(rows) < page or (total is not None and start >= int(total)):
                 break
-        return out
+        return out, (int(total) if total is not None else None)
+
+    def _fetch_all_json(self, lib_key: str) -> list[Item]:
+        return self._page_json(lib_key)[0]
+
+    def _library_size(self, lib_key: str) -> int:
+        r = self.session.get(
+            f"{self.url}/library/sections/{int(lib_key)}/all",
+            params={"type": self._libtype(lib_key), "X-Plex-Container-Start": 0, "X-Plex-Container-Size": 0},
+            headers={"X-Plex-Token": self.token, "Accept": "application/json"}, timeout=30)
+        r.raise_for_status()
+        mc = r.json().get("MediaContainer", {})
+        return int(mc.get("totalSize", mc.get("size", 0)))
+
+    def _fetch_changes(self, lib_key: str, since: float):
+        """Only what Plex says changed (edited, added or watched) since `since`, plus the total count."""
+        since = int(since)
+        found: dict = {}
+        # Plex's "after" operator is ">>=": the key is "updatedAt>>", then "=", then the value.
+        for field in ("updatedAt", "lastViewedAt"):
+            try:
+                items, _ = self._page_json(lib_key, {f"{field}>>": since})
+            except Exception:
+                if field == "updatedAt":
+                    raise
+                continue  # watched changes then wait for the next full read
+            for it in items:
+                found[it.key] = it
+        return list(found.values()), self._library_size(lib_key)
 
     def search(self, lib_key: str, filters: dict) -> list[Item]:
         found = self._search(lib_key, filters)

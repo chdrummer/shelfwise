@@ -1,14 +1,27 @@
 """Backend interface shared by the real Plex backend and the demo backend."""
 from __future__ import annotations
 
+import dataclasses
+import gzip
+import json
+import logging
+import os
 import threading
 import time
 from collections import Counter
+from pathlib import Path
 from typing import Optional
 
+from . import config
 from .media import Item, Library, matches
 
-CACHE_SECONDS = 600
+log = logging.getLogger("shelfwise")
+
+CACHE_SECONDS = 300          # how old the in-memory copy may get before a background check
+FULL_RELOAD_SECONDS = 6 * 3600  # a complete re-read now and then catches anything a quick check misses
+CHANGE_MARGIN = 900          # look back a little further than needed, in case clocks differ
+DISK_VERSION = 1
+_ITEM_FIELDS = {f.name for f in dataclasses.fields(Item)}
 
 
 class Backend:
@@ -21,6 +34,8 @@ class Backend:
         self._loading: dict = {}
         self._refreshing: set = set()
         self._options: dict = {}
+        self._sync: dict = {}  # lib_key -> {"checked": ts, "full": ts}
+        self._need_full: set = set()
 
     # -- to implement -------------------------------------------------------
     def server_name(self) -> str: ...
@@ -36,6 +51,15 @@ class Backend:
     def image(self, path: str, width: int = 300) -> tuple[bytes, str]: ...
     def plex_collections(self, lib_key: str) -> list[dict]: ...
 
+    # Optional: lets the library be saved to disk and updated in small steps.
+    def cache_id(self) -> Optional[str]:
+        """A stable id for this server, or None to keep the library in memory only."""
+        return None
+
+    def _fetch_changes(self, lib_key: str, since: float) -> Optional[tuple[list[Item], int]]:
+        """Items added or changed since `since`, plus the library's total count. None = not supported."""
+        return None
+
     # -- shared helpers -----------------------------------------------------
     def library(self, lib_key: str) -> Optional[Library]:
         for lib in self.libraries():
@@ -44,10 +68,17 @@ class Backend:
         return None
 
     def all_items(self, lib_key: str, fresh: bool = False) -> list[Item]:
-        """The whole library, cached. A stale copy is returned at once and refreshed in the background."""
+        """The whole library, cached in memory and on disk.
+
+        A saved copy is returned at once and brought up to date in the background."""
         lib_key = str(lib_key)
         with self._cache_lock:
             hit = self._cache.get(lib_key)
+        if hit is None and not fresh:
+            hit = self._load_disk(lib_key)
+            if hit is not None:
+                self._refresh_async(lib_key)
+                return hit[1]
         if hit and not fresh:
             if time.time() - hit[0] >= CACHE_SECONDS:
                 self._refresh_async(lib_key)
@@ -63,11 +94,44 @@ class Backend:
                 hit = self._cache.get(lib_key)
             if hit and time.time() - hit[0] < 5:
                 return hit[1]
-            items = self._fetch_all(lib_key)
+            items = self._update(lib_key, hit[1] if hit else None)
             with self._cache_lock:
+                if items is not (hit[1] if hit else None):
+                    self._options.pop(lib_key, None)
                 self._cache[lib_key] = (time.time(), items)
-                self._options.pop(lib_key, None)
             return items
+
+    def _update(self, lib_key: str, prev: Optional[list[Item]]) -> list[Item]:
+        """Bring the library up to date: a quick check for changes when possible, else a full read."""
+        now = time.time()
+        sync = self._sync.get(lib_key) or {}
+        quick_ok = (prev is not None and lib_key not in self._need_full and sync.get("checked")
+                    and now - sync.get("full", 0) < FULL_RELOAD_SECONDS)
+        if quick_ok:
+            try:
+                res = self._fetch_changes(lib_key, sync["checked"] - CHANGE_MARGIN)
+            except Exception as e:
+                log.info("Quick library check failed (%s); reading it all", e)
+                res = None
+            if res is not None:
+                changed, total = res
+                if changed:
+                    merged = {i.key: i for i in prev}
+                    for it in changed:
+                        merged[it.key] = it
+                    items = list(merged.values())
+                else:
+                    items = prev
+                if len(items) == total:  # nothing removed, so the merge is complete
+                    self._sync[lib_key] = {"checked": now, "full": sync.get("full", now)}
+                    if changed:
+                        self._save_disk(lib_key, items)
+                    return items
+        items = self._fetch_all(lib_key)
+        self._need_full.discard(lib_key)
+        self._sync[lib_key] = {"checked": now, "full": now}
+        self._save_disk(lib_key, items)
+        return items
 
     def _refresh_async(self, lib_key: str):
         with self._cache_lock:
@@ -78,12 +142,63 @@ class Backend:
         def run():
             try:
                 self._load(lib_key)
-            except Exception:
-                pass
+            except Exception as e:
+                log.info("Background library refresh failed: %s", e)
             finally:
                 with self._cache_lock:
                     self._refreshing.discard(lib_key)
         threading.Thread(target=run, daemon=True).start()
+
+    # -- saved copy on disk -------------------------------------------------
+    def _disk_path(self, lib_key: str) -> Optional[Path]:
+        try:
+            cid = self.cache_id()
+        except Exception:
+            cid = None
+        if not cid:
+            return None
+        safe = "".join(c for c in f"{cid}-{lib_key}" if c.isalnum() or c in "-_")
+        return Path(config.CONFIG_DIR) / "cache" / "library" / f"{safe}.json.gz"
+
+    def _save_disk(self, lib_key: str, items: list[Item]):
+        path = self._disk_path(lib_key)
+        if path is None:
+            return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            sync = self._sync.get(lib_key) or {}
+            data = {"version": DISK_VERSION, "checked": sync.get("checked"), "full": sync.get("full"),
+                    "items": [dataclasses.asdict(i) for i in items]}
+            tmp = path.with_suffix(".tmp")
+            with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=5) as f:
+                json.dump(data, f, separators=(",", ":"))
+            os.replace(tmp, path)
+        except Exception as e:
+            log.warning("Couldn't save the library to disk: %s", e)
+
+    def _load_disk(self, lib_key: str):
+        path = self._disk_path(lib_key)
+        if path is None or not path.exists():
+            return None
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as f:
+                data = json.load(f)
+            if data.get("version") != DISK_VERSION:
+                return None
+            items = [Item(**{k: v for k, v in d.items() if k in _ITEM_FIELDS}) for d in data["items"]]
+        except Exception as e:
+            log.warning("Ignoring the saved library (%s)", e)
+            return None
+        with self._cache_lock:
+            if lib_key in self._cache:  # loaded meanwhile
+                return self._cache[lib_key]
+            # timestamp 0 marks it stale, so it is checked against Plex right away
+            hit = (0.0, items)
+            self._cache[lib_key] = hit
+            self._sync.setdefault(lib_key, {"checked": data.get("checked") or 0,
+                                            "full": data.get("full") or 0})
+        log.info("Loaded %d saved items for library %s", len(items), lib_key)
+        return hit
 
     def warm(self, skip=()):
         """Load every library in the background so the first page view is fast."""
@@ -95,7 +210,7 @@ class Backend:
                     if str(lib.key) in skip:
                         continue
                     try:
-                        self._load(str(lib.key))
+                        self.all_items(str(lib.key))
                     except Exception:
                         pass
             except Exception:
@@ -105,9 +220,11 @@ class Backend:
     def invalidate(self, lib_key: Optional[str] = None):
         with self._cache_lock:
             if lib_key is None:
+                self._need_full.update(self._cache.keys())
                 self._cache.clear()
                 self._options.clear()
             else:
+                self._need_full.add(str(lib_key))
                 self._cache.pop(str(lib_key), None)
                 self._options.pop(str(lib_key), None)
 
