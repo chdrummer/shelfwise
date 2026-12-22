@@ -25,7 +25,8 @@ TMDB_CHARTS = {
 }
 TRAKT_CHARTS = {
     "trakt_trending": "trending", "trakt_popular": "popular", "trakt_watched_weekly": "watched/weekly",
-    "trakt_anticipated": "anticipated",
+    "trakt_anticipated": "anticipated", "trakt_boxoffice": "boxoffice",
+    **{f"trakt_{c}_{p}": f"{c}/{p}" for c in ("watched", "recommended", "collected") for p in ("daily", "weekly", "monthly", "yearly", "all")},
 }
 SORT_MAP = {
     "title.asc": "title", "title": "title", "release.desc": "release_desc", "year.desc": "year_desc",
@@ -463,13 +464,49 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
             for ch in _as_list(val):
                 ch = ch if isinstance(ch, dict) else {"chart": ch}
                 chart = str(ch.get("chart", "")).lower()
-                chart = {"watched": "watched/weekly"}.get(chart, chart)
-                if chart in ("trending", "popular", "watched/weekly", "anticipated"):
-                    rule["sources"].append({"type": "trakt", "chart": chart, "limit": int(ch.get("limit") or 50)})
-                    if any(x in ch for x in ("countries", "languages", "genres", "years")):
-                        notes.append("Trakt chart filters (countries, languages…) were left out.")
+                period = str(ch.get("time_period") or "weekly").lower()
+                if chart in ("watched", "played", "collected", "recommended"):
+                    chart = f"{chart}/{period if period in ('daily', 'weekly', 'monthly', 'yearly', 'all') else 'weekly'}"
+                if chart in ("trending", "popular", "anticipated", "boxoffice") or "/" in chart:
+                    src = {"type": "trakt", "chart": chart, "limit": int(ch.get("limit") or 50)}
+                    flt = {}
+                    for fk in ("genres", "languages", "countries", "years", "certifications"):
+                        if ch.get(fk) not in (None, ""):
+                            flt[fk] = str(ch[fk]).replace(" ", "") if fk == "years" else [
+                                x.strip() for x in str(ch[fk]).split(",") if x.strip()] if not isinstance(ch[fk], list) else ch[fk]
+                    if flt:
+                        src["filters"] = flt
+                    rule["sources"].append(src)
+                    rule.setdefault("sort", "source")
+                    left = [x for x in ch if x not in ("chart", "limit", "time_period", "genres", "languages",
+                                                        "countries", "years", "certifications")]
+                    if left:
+                        notes.append("Trakt chart options left out: " + ", ".join(left) + ".")
                 else:
-                    notes.append(f"Trakt chart '{chart}' needs a Trakt sign-in, which isn't supported yet.")
+                    notes.append(f"Trakt chart '{chart}' isn't supported.")
+        elif k in ("trakt_recommendations", "trakt_watchlist", "trakt_collection", "trakt_userlist"):
+            for v in _as_list(val):
+                if k == "trakt_recommendations":
+                    n = int(v) if str(v).isdigit() else 100
+                    rule["sources"].append({"type": "trakt", "personal": "recommendations", "limit": n})
+                    continue
+                kind = k.split("_", 1)[1]
+                user = "me"
+                if isinstance(v, dict):
+                    kind = str(v.get("userlist") or kind).lower()
+                    user = str(v.get("user") or "me")
+                elif k != "trakt_userlist":
+                    user = str(v)
+                if kind == "recommendations":
+                    rule["sources"].append({"type": "trakt", "personal": "recommendations", "limit": 100})
+                elif kind in ("watchlist", "collection") and user in ("me", ""):
+                    rule["sources"].append({"type": "trakt", "personal": kind})
+                elif kind == "watchlist":
+                    rule["sources"].append({"type": "trakt", "url": f"https://trakt.tv/users/{user}/watchlist"})
+                else:
+                    notes.append(f"Trakt {kind} for '{user}' isn't supported.")
+            if any(s_.get("personal") for s_ in rule["sources"] if s_.get("type") == "trakt"):
+                notes.append("Uses your Trakt account: sign in to Trakt in Settings.")
         elif k == "filters" and isinstance(val, (dict, list)):
             merged_f: dict = {}
             for part in (val if isinstance(val, list) else [val]):
@@ -512,7 +549,7 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
 
     for b in skipped_builders:
         notes.insert(0, f"Source '{b}' isn't supported yet.")
-    info_only = ("Poster file not imported", "Built as a regular collection", "MDBList sort", "IMDb list sort",
+    info_only = ("Uses your Trakt account", "Poster file not imported", "Built as a regular collection", "MDBList sort", "IMDb list sort",
                  "Labels aren't", "This collection has no source")
     if not rule["sources"] and not any(n.startswith(("Source", "Trakt chart", "Template", "IMDb award")) for n in notes):
         notes.insert(0, "This collection has no source in the file (maybe it's commented out), so there's nothing to build.")

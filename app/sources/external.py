@@ -294,38 +294,67 @@ def mdblist_lists(key: str, query: str = "") -> list[dict]:
 
 # ---- Trakt ----------------------------------------------------------------
 
-TRAKT_CHARTS = {"trending": "Trending", "popular": "Popular", "watched/weekly": "Most watched this week",
-                "anticipated": "Most anticipated"}
+TRAKT_CHARTS = {
+    "trending": "Trending", "popular": "Popular", "anticipated": "Most anticipated",
+    "boxoffice": "Box office (movies)",
+    "watched/weekly": "Most watched this week", "watched/monthly": "Most watched this month",
+    "watched/yearly": "Most watched this year", "watched/all": "Most watched ever",
+    "recommended/weekly": "Most recommended this week", "recommended/monthly": "Most recommended this month",
+    "recommended/yearly": "Most recommended this year", "recommended/all": "Most recommended ever",
+    "played/weekly": "Most played this week", "collected/weekly": "Most collected this week",
+}
+TRAKT_PERIODS = ("daily", "weekly", "monthly", "yearly", "all")
+TRAKT_PERIOD_CHART = re.compile(r"^(watched|played|collected|recommended)/(daily|weekly|monthly|yearly|all)$")
+_PERIOD_WORDS = {"daily": "today", "weekly": "this week", "monthly": "this month", "yearly": "this year", "all": "ever"}
 
 
-def trakt(source: dict, media: str, client_id: str) -> list[dict]:
-    if not client_id:
-        raise SourceError("Add a Trakt Client ID in Settings to use Trakt lists.")
-    kind = "shows" if media == "show" else "movies"
-    one = "show" if media == "show" else "movie"
-    headers = {**UA, "trakt-api-version": "2", "trakt-api-key": client_id,
-               "Content-Type": "application/json"}
-    limit = int(source.get("limit") or 50)
-    if source.get("url"):
-        m = re.search(r"trakt\.tv/users/([^/]+)/lists/([^/?#]+)", source["url"])
-        if not m:
-            raise SourceError("Paste a Trakt list link like https://trakt.tv/users/name/lists/list-name")
-        path = f"/users/{m.group(1)}/lists/{m.group(2)}/items/{one}"
-        params = {}
-    else:
-        chart = source.get("chart", "trending")
-        if chart not in TRAKT_CHARTS:
-            raise SourceError(f"Unknown Trakt chart '{chart}'.")
-        path = f"/{kind}/{chart}"
-        params = {"limit": limit}
+def trakt_chart_label(chart: str) -> str:
+    if chart in TRAKT_CHARTS:
+        return TRAKT_CHARTS[chart]
+    m = TRAKT_PERIOD_CHART.match(chart or "")
+    if m:
+        return f"Most {m.group(1)} {_PERIOD_WORDS[m.group(2)]}"
+    return chart or "?"
+
+
+TRAKT_PERSONAL = {"recommendations": "Recommended for you", "watchlist": "Your watchlist",
+                  "collection": "Your Trakt collection"}
+TRAKT_FILTERS = ("genres", "languages", "countries", "years", "certifications", "ratings", "runtimes")
+TRAKT_LIST_URL = re.compile(r"trakt\.tv/users/([^/]+)/(?:lists/([^/?#]+)|(watchlist))")
+
+
+def _trakt_headers(client_id: str, auth: bool = False) -> dict:
+    h = {**UA, "trakt-api-version": "2", "trakt-api-key": client_id, "Content-Type": "application/json"}
+    if auth:
+        from . import trakt_auth
+        try:
+            tok = trakt_auth.token()
+        except trakt_auth.TraktAuthError as e:
+            raise SourceError(str(e))
+        if not tok:
+            raise SourceError("This needs you to sign in to Trakt (Settings → Trakt).")
+        h["Authorization"] = f"Bearer {tok}"
+    return h
+
+
+def _trakt_get(path: str, headers: dict, params: dict) -> list:
     r = httpx.get(f"https://api.trakt.tv{path}", headers=headers, params=params, timeout=TIMEOUT)
-    if r.status_code in (401, 403):
+    if r.status_code == 401:
+        raise SourceError("Trakt wants you signed in for this (Settings → Trakt), or the Client ID is wrong.")
+    if r.status_code == 403:
         raise SourceError("Trakt rejected the Client ID, or the list is private.")
     if r.status_code == 404:
         raise SourceError("Trakt couldn't find that list.")
+    if r.status_code == 420:
+        raise SourceError("Trakt says this account has hit its list limit.")
     r.raise_for_status()
+    data = r.json()
+    return data if isinstance(data, list) else []
+
+
+def _trakt_rows(data: list, one: str) -> list[dict]:
     out = []
-    for row in r.json():
+    for row in data:
         obj = row.get(one) or (row if "ids" in row else None)
         if not obj:
             continue
@@ -333,7 +362,67 @@ def trakt(source: dict, media: str, client_id: str) -> list[dict]:
         out.append({"tmdb": str(ids["tmdb"]) if ids.get("tmdb") else None, "imdb": ids.get("imdb"),
                     "tvdb": str(ids["tvdb"]) if ids.get("tvdb") else None,
                     "title": obj.get("title", "?"), "year": obj.get("year")})
-    return out[:limit]
+    return out
+
+
+def _signed_in() -> bool:
+    from .. import db
+    return bool((db.get_setting("trakt_auth") or {}).get("access_token"))
+
+
+def trakt(source: dict, media: str, client_id: str) -> list[dict]:
+    if not client_id:
+        raise SourceError("Add a Trakt Client ID in Settings to use Trakt lists.")
+    kind = "shows" if media == "show" else "movies"
+    one = "show" if media == "show" else "movie"
+    limit = int(source.get("limit") or (100 if source.get("personal") or source.get("url") else 50))
+    personal = source.get("personal")
+    if personal:
+        if personal not in TRAKT_PERSONAL:
+            raise SourceError(f"Unknown Trakt option '{personal}'.")
+        h = _trakt_headers(client_id, auth=True)
+        if personal == "recommendations":
+            data = _trakt_get(f"/recommendations/{kind}", h, {"limit": min(limit, 100), "ignore_collected": "false"})
+        elif personal == "watchlist":
+            data = _trakt_get(f"/sync/watchlist/{kind}/rank", h, {})
+        else:
+            data = _trakt_get(f"/sync/collection/{kind}", h, {})
+        return _trakt_rows(data, one)[:limit]
+    if source.get("url") or source.get("list_slug"):
+        if source.get("list_slug"):
+            user, slug, watch = "me", source["list_slug"], None
+        else:
+            m = TRAKT_LIST_URL.search(source["url"])
+            if not m:
+                raise SourceError("Paste a Trakt list link like https://trakt.tv/users/name/lists/list-name")
+            user, slug, watch = m.group(1), m.group(2), m.group(3)
+        # Signed in, your own private lists work too.
+        h = _trakt_headers(client_id, auth=_signed_in())
+        path = f"/users/{user}/watchlist/{kind}/rank" if watch else f"/users/{user}/lists/{slug}/items/{one}"
+        return _trakt_rows(_trakt_get(path, h, {}), one)[:limit]
+    chart = source.get("chart", "trending")
+    if chart not in TRAKT_CHARTS and not TRAKT_PERIOD_CHART.match(chart):
+        raise SourceError(f"Unknown Trakt chart '{chart}'.")
+    if chart == "boxoffice" and media == "show":
+        raise SourceError("Trakt's box office chart is movies only.")
+    params = {"limit": min(limit, 100)}
+    for k, v in (source.get("filters") or {}).items():
+        if k in TRAKT_FILTERS and v not in (None, "", []):
+            params[k] = ",".join(str(x).strip() for x in v) if isinstance(v, list) else str(v).replace(" ", "")
+    return _trakt_rows(_trakt_get(f"/{kind}/{chart}", _trakt_headers(client_id), params), one)[:limit]
+
+
+def trakt_my_lists(client_id: str) -> list[dict]:
+    """Your own Trakt lists (signed in), for the editor's picker."""
+    if not client_id:
+        raise SourceError("Add a Trakt Client ID in Settings first.")
+    data = _trakt_get("/users/me/lists", _trakt_headers(client_id, auth=True), {})
+    out = []
+    for l in data:
+        ids = l.get("ids") or {}
+        out.append({"name": l.get("name") or ids.get("slug"), "slug": ids.get("slug") or str(ids.get("trakt")),
+                    "items": l.get("item_count"), "privacy": l.get("privacy")})
+    return out
 
 
 # ---- connection tests -------------------------------------------------------
@@ -425,7 +514,11 @@ def describe(source: dict) -> str:
     if t == "mdblist":
         return f"MDBList · {source['name']}" if source.get("name") else "MDBList list"
     if t == "trakt":
-        return "Trakt list" if source.get("url") else f"Trakt · {TRAKT_CHARTS.get(source.get('chart'), '')}"
+        if source.get("personal"):
+            return f"Trakt · {TRAKT_PERSONAL.get(source['personal'], source['personal'])}"
+        if source.get("list_slug"):
+            return f"Trakt · {source.get('name') or source['list_slug']}"
+        return "Trakt list" if source.get("url") else f"Trakt · {trakt_chart_label(source.get('chart'))}"
     if t == "imdb":
         from . import imdb
         return imdb.describe(source)

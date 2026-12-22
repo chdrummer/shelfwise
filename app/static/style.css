@@ -395,3 +395,9 @@ input[type=text], input[type=number], input[type=password], input[type=url], inp
   .start-card { padding: 18px; gap: 8px; }
   .start-icon { width: 44px; height: 44px; }
 }
+
+/* Trakt sign-in */
+.trakt-auth { border-left: 2px solid var(--line, #2a2a2e); padding-left: 14px; display: grid; gap: 10px; }
+.trakt-signin { gap: 12px; align-items: center; flex-wrap: wrap; }
+.device-code { font: 700 34px/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .18em; text-align: center;
+  padding: 18px 10px; margin: 10px 0 14px; border-radius: 14px; background: rgba(255,255,255,.06); user-select: all; }

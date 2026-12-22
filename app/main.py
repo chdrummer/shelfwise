@@ -21,7 +21,7 @@ from . import config, db, kometa_import, plex_auth, poster_service, posters, rul
 from .backend import Backend
 from .demo_backend import DemoBackend
 from .media import FILTER_KEYS, SORTS
-from .sources.external import TMDB_LISTS, TRAKT_CHARTS
+from .sources.external import TMDB_LISTS, TRAKT_CHARTS, TRAKT_PERSONAL
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("shelfwise")
@@ -142,6 +142,8 @@ def status():
         "error": _backend_error if b is None and conn else None,
         "has_tmdb": bool(db.get_setting("tmdb_key")),
         "has_trakt": bool(db.get_setting("trakt_client_id")),
+        "trakt_user": (db.get_setting("trakt_auth") or {}).get("user") or (
+            "you" if (db.get_setting("trakt_auth") or {}).get("access_token") else None),
         "has_mdblist": bool(db.get_setting("mdblist_key")),
         "has_radarr": _arr_ok("radarr"),
         "has_sonarr": _arr_ok("sonarr"),
@@ -163,6 +165,7 @@ def meta():
                         "Family", "Fantasy", "History", "Horror", "Music", "Musical", "Mystery", "Romance",
                         "Science Fiction", "Sport", "Thriller", "War", "Western"],
         "trakt_charts": TRAKT_CHARTS,
+        "trakt_personal": TRAKT_PERSONAL,
         "imdb_charts": {k: v[0] for k, v in imdb_source.CHARTS.items()},
         "imdb_awards": {k: v[0] for k, v in imdb_source.EVENTS.items()},
         "filter_keys": FILTER_KEYS,
@@ -263,12 +266,13 @@ def get_settings():
         return (v[:4] + "…" + v[-4:]) if v and len(v) > 10 else ("set" if v else "")
     return {"tmdb_key": mask(db.get_setting("tmdb_key", "")),
             "trakt_client_id": mask(db.get_setting("trakt_client_id", "")),
+            "trakt_client_secret": mask(db.get_setting("trakt_client_secret", "")),
             "mdblist_key": mask(db.get_setting("mdblist_key", ""))}
 
 
 @app.post("/api/settings")
 def save_settings(body: dict = Body(...)):
-    for k in ("tmdb_key", "trakt_client_id", "mdblist_key"):
+    for k in ("tmdb_key", "trakt_client_id", "trakt_client_secret", "mdblist_key"):
         if k in body:
             v = str(body[k] or "").strip()
             if "…" in v:
@@ -293,6 +297,53 @@ def test_settings(body: dict = Body(...)):
         return {"ok": True, "message": external.test_service(service, key)}
     except external.SourceError as e:
         return {"ok": False, "message": str(e)}
+
+
+# ---------------------------------------------------------------------------
+# Trakt sign-in
+# ---------------------------------------------------------------------------
+@app.get("/api/trakt/auth")
+def trakt_auth_status():
+    from .sources import trakt_auth
+    return trakt_auth.status()
+
+
+@app.post("/api/trakt/auth/start")
+def trakt_auth_start():
+    from .sources import trakt_auth
+    try:
+        return trakt_auth.start()
+    except trakt_auth.TraktAuthError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/trakt/auth/poll")
+def trakt_auth_poll():
+    from .sources import trakt_auth
+    try:
+        return trakt_auth.poll()
+    except trakt_auth.TraktAuthError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/trakt/auth/signout")
+def trakt_auth_signout():
+    from .sources import trakt_auth
+    trakt_auth.sign_out()
+    return trakt_auth.status()
+
+
+@app.get("/api/trakt/lists")
+def trakt_lists():
+    from .sources import external
+    b = backend(required=False)
+    if b is not None and b.demo:
+        return [{"name": "Weekend picks", "slug": "weekend-picks", "items": 42, "privacy": "private"},
+                {"name": "Comfort movies", "slug": "comfort-movies", "items": 18, "privacy": "public"}]
+    try:
+        return external.trakt_my_lists(db.get_setting("trakt_client_id", ""))
+    except external.SourceError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.get("/api/arr/settings")

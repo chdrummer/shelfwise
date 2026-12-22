@@ -117,7 +117,11 @@ function sourceLabel(s) {
     const short = { list: "TMDB list", collection: "TMDB collection", keyword: "TMDB keyword" };
     return short[s.list] ? `${short[s.list]} ${s.id || ""}`.trim() : "TMDB · " + ((m.tmdb_lists || {})[s.list] || s.list);
   }
-  if (s.type === "trakt") return s.url ? "Trakt list" : "Trakt · " + ((m.trakt_charts || {})[s.chart] || s.chart);
+  if (s.type === "trakt") {
+    if (s.personal) return "Trakt · " + ((m.trakt_personal || {})[s.personal] || s.personal);
+    if (s.list_slug) return "Trakt · " + (s.name || s.list_slug);
+    return s.url ? "Trakt list" : "Trakt · " + ((m.trakt_charts || {})[s.chart] || s.chart);
+  }
   if (s.type === "mdblist") return s.name ? `MDBList · ${s.name}` : "MDBList list";
   if (s.type === "imdb") {
     if (s.mode === "list") return "IMDb list";
@@ -879,6 +883,60 @@ async function sendMissing(rule, count) {
 // ---------------------------------------------------------------------------
 // MDBList source picker
 // ---------------------------------------------------------------------------
+function traktSource(body, s, rule, changed, rerender) {
+  const m = S.meta;
+  const signedIn = !!S.status.trakt_user || S.status.demo;
+  const mode = s.personal || (s.list_slug !== undefined ? "mine" : s.url !== undefined ? "url" : "chart");
+  const tab = (k, label) => `<button type="button" class="pill ${mode === k ? "on" : ""}" data-mode="${k}">${label}</button>`;
+  const needKey = S.status.has_trakt || S.status.demo ? "" : '<p class="small danger">Add a Trakt Client ID in <a href="#/settings">Settings</a> first.</p>';
+  const needSignIn = '<p class="small muted">This one needs you to <a href="#/settings">sign in to Trakt</a> in Settings.</p>';
+  const f = s.filters || {};
+  let pane = "";
+  if (mode === "chart") {
+    pane = `<div class="grid2"><label class="field"><span>Chart</span><select data-f="chart">${Object.entries(m.trakt_charts).map(([k, v]) => `<option value="${k}" ${s.chart === k ? "selected" : ""}>${esc(v)}</option>`).join("")}${s.chart && !m.trakt_charts[s.chart] ? `<option value="${esc(s.chart)}" selected>${esc(s.chart.replace("/", " · "))}</option>` : ""}</select></label>
+      <label class="field"><span>How many</span><input type="number" data-f="limit" value="${s.limit || 50}"></label></div>
+      <details class="trakt-filters" ${Object.keys(f).length ? "open" : ""}><summary class="small muted">Narrow the chart (optional)</summary>
+        <div class="grid2">${[["genres", "Genres", "horror, comedy"], ["languages", "Languages", "en"], ["countries", "Countries", "us, gb"], ["years", "Years", "2000-2024"]]
+          .map(([k, l, ph]) => `<label class="field"><span>${l}</span><input type="text" data-tf="${k}" value="${esc([].concat(f[k] || []).join(", "))}" placeholder="${ph}"></label>`).join("")}</div></details>`;
+  } else if (mode === "url") {
+    pane = `<label class="field"><span>Trakt list or watchlist link</span><input type="url" data-f="url" value="${esc(s.url || "")}" placeholder="https://trakt.tv/users/name/lists/list-name"></label>
+      ${signedIn ? '<p class="small muted" style="margin:6px 0 0">Signed in, your own private lists work too.</p>' : ""}`;
+  } else if (mode === "mine") {
+    pane = signedIn ? `<div data-lists><span class="spinner small-spin"></span></div>` : needSignIn;
+  } else {
+    pane = signedIn ? `<label class="field"><span>How many</span><input type="number" data-f="limit" value="${s.limit || 100}"></label>
+      <p class="small muted" style="margin:6px 0 0">${mode === "recommendations" ? "Trakt's picks for you, based on what you've watched and rated." : mode === "watchlist" ? "Everything on your Trakt watchlist, in your order." : "Everything in your Trakt collection."}</p>` : needSignIn;
+  }
+  body.innerHTML = `<div class="row" style="gap:6px;margin-bottom:10px;flex-wrap:wrap">${tab("chart", "A chart")}${tab("url", "A list link")}${tab("recommendations", "For you")}${tab("watchlist", "My watchlist")}${tab("mine", "My lists")}</div>${pane}${needKey}`;
+  $$("[data-mode]", body).forEach((b) => (b.onclick = () => {
+    const k = b.dataset.mode;
+    for (const x of ["url", "chart", "personal", "list_slug", "name", "filters", "limit"]) delete s[x];
+    if (k === "chart") { s.chart = "trending"; s.limit = 50; }
+    else if (k === "url") s.url = "";
+    else if (k === "mine") s.list_slug = "";
+    else { s.personal = k; s.limit = 100; }
+    rerender(); changed();
+  }));
+  $$("[data-tf]", body).forEach((inp) => (inp.oninput = debounce(() => {
+    s.filters = s.filters || {};
+    const v = inp.value.trim();
+    if (v) s.filters[inp.dataset.tf] = inp.dataset.tf === "years" ? v.replace(/\s/g, "") : v.split(",").map((x) => x.trim()).filter(Boolean);
+    else delete s.filters[inp.dataset.tf];
+    if (!Object.keys(s.filters).length) delete s.filters;
+    changed();
+  }, 400)));
+  if (mode === "mine" && signedIn) {
+    api("GET", "/api/trakt/lists").then((lists) => {
+      const box = $("[data-lists]", body);
+      if (!box) return;
+      box.innerHTML = lists.length ? `<div class="mdb-lists">${lists.map((l, i) => `<button type="button" class="mdb-row ${s.list_slug === l.slug ? "on" : ""}" data-i="${i}">
+        <span><b>${esc(l.name)}</b><small>${l.items != null ? `${l.items} items` : ""}${l.privacy && l.privacy !== "public" ? ` · ${esc(l.privacy)}` : ""}</small></span>${s.list_slug === l.slug ? '<span class="badge">Chosen</span>' : ""}</button>`).join("")}</div>`
+        : '<p class="small muted">You have no lists on Trakt yet.</p>';
+      $$(".mdb-row", box).forEach((b) => (b.onclick = () => { const l = lists[b.dataset.i]; s.list_slug = l.slug; s.name = l.name; rerender(); changed(); }));
+    }).catch((e) => { const box = $("[data-lists]", body); if (box) box.innerHTML = `<p class="small danger">${esc(e.message)}</p>`; });
+  }
+}
+
 function imdbSource(body, s, rule, changed, rerender) {
   const m = S.meta;
   const lib = S.libs.find((l) => l.key === rule.library);
@@ -978,7 +1036,7 @@ function mdbSource(body, s, rule, onPick) {
 const NEW_SOURCES = {
   plex: { label: "From my library", hint: "Filter by genre, year, studio…", make: () => ({ type: "plex", filters: {} }) },
   tmdb: { label: "TMDB list", hint: "Trending, popular, franchises", make: () => ({ type: "tmdb", list: "trending_week", limit: 50 }) },
-  trakt: { label: "Trakt", hint: "Charts or any public list", make: () => ({ type: "trakt", chart: "trending", limit: 50 }) },
+  trakt: { label: "Trakt", hint: "Charts, lists, your recommendations", make: () => ({ type: "trakt", chart: "trending", limit: 50 }) },
   mdblist: { label: "MDBList", hint: "Your lists, search, or a link", make: () => ({ type: "mdblist", url: "" }) },
   imdb: { label: "IMDb", hint: "Awards, charts or any public list", make: () => ({ type: "imdb", mode: "award", search: { "event.winning": "oscar_picture,oscar_director", limit: 500 } }) },
   letterboxd: { label: "Letterboxd", hint: "Any public list", make: () => ({ type: "letterboxd", url: "" }) },
@@ -1102,16 +1160,7 @@ async function viewEditor(id, params) {
           : `<label class="field"><span>How many to check</span><input type="number" data-f="limit" value="${s.limit || 50}"></label>`}</div>
           ${S.status.has_tmdb || S.status.demo ? "" : '<p class="small danger">Add a TMDB key in <a href="#/settings">Settings</a> first.</p>'}`;
       } else if (s.type === "trakt") {
-        const mode = s.url !== undefined ? "url" : "chart";
-        body.innerHTML = `<div class="row small" style="margin-bottom:8px"><label class="check"><input type="radio" name="tm${i}" value="chart" ${mode === "chart" ? "checked" : ""}> A chart</label><label class="check"><input type="radio" name="tm${i}" value="url" ${mode === "url" ? "checked" : ""}> A list link</label></div>
-          ${mode === "chart" ? `<div class="grid2"><label class="field"><span>Chart</span><select data-f="chart">${Object.entries(m.trakt_charts).map(([k, v]) => `<option value="${k}" ${s.chart === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
-            <label class="field"><span>How many</span><input type="number" data-f="limit" value="${s.limit || 50}"></label></div>`
-          : `<label class="field"><span>Trakt list link</span><input type="url" data-f="url" value="${esc(s.url || "")}" placeholder="https://trakt.tv/users/name/lists/list-name"></label>`}
-          ${S.status.has_trakt || S.status.demo ? "" : '<p class="small danger">Add a Trakt Client ID in <a href="#/settings">Settings</a> first.</p>'}`;
-        $$("input[type=radio]", body).forEach((r) => (r.onchange = () => {
-          if (r.value === "url") { delete s.chart; s.url = ""; } else { delete s.url; s.chart = "trending"; }
-          renderSources(); changed();
-        }));
+        traktSource(body, s, rule, changed, renderSources);
       } else if (s.type === "mdblist") {
         mdbSource(body, s, rule, () => { renderSources(); changed(); });
       } else if (s.type === "imdb") {
@@ -1481,6 +1530,30 @@ function renderImport(res) {
 // ---------------------------------------------------------------------------
 // settings
 // ---------------------------------------------------------------------------
+async function traktSignIn() {
+  let info;
+  try { info = await api("POST", "/api/trakt/auth/start"); } catch (e) { toast(e.message, true); return; }
+  let stop = false;
+  modal(`<h2>Sign in to Trakt</h2>
+    <p class="muted">Open <a href="${esc(info.url)}" target="_blank" rel="noopener">${esc(info.url.replace("https://", ""))}</a> and enter this code:</p>
+    <div class="device-code">${esc(info.code)}</div>
+    <p class="small muted" data-state><span class="spinner small-spin"></span> Waiting for you to approve it on Trakt…</p>
+    <div class="row end"><button type="button" class="modal-x">Cancel</button></div>`, (el) => {
+    const obs = new MutationObserver(() => { if ($("#modal").hidden) { stop = true; obs.disconnect(); } });
+    obs.observe($("#modal"), { attributes: true });
+  });
+  window.open(info.url, "_blank", "noopener");
+  const until = Date.now() + info.expires_in * 1000;
+  while (!stop && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, info.interval * 1000));
+    if (stop) return;
+    let r;
+    try { r = await api("POST", "/api/trakt/auth/poll"); } catch (e) { const st = $("[data-state]"); if (st) st.textContent = e.message; return; }
+    if (r.state === "done") { closeModal(); await refreshStatus(); toast(`Signed in to Trakt${r.user ? " as " + r.user : ""}`); if (location.hash.startsWith("#/settings")) viewSettings(); return; }
+    if (r.state !== "waiting") { const st = $("[data-state]"); if (st) st.textContent = r.state === "denied" ? "Trakt says the request was declined." : "The code ran out. Close this and try again."; return; }
+  }
+}
+
 async function viewSettings() {
   const [settings, runs] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/runs")]);
   const st = S.status;
@@ -1493,7 +1566,14 @@ async function viewSettings() {
     <div class="card stack"><h3>Libraries</h3><p class="small muted" style="margin:0">Pick which Plex libraries ${esc(APP())} shows.</p><div id="lib-picker"></div></div>
     <div class="card stack"><h3>List services</h3>
       ${keyField("s-tmdb", "tmdb", 'TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a>', settings.tmdb_key, "Not set")}
-      ${keyField("s-trakt", "trakt", 'Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a>', settings.trakt_client_id, "Not set")}
+      ${keyField("s-trakt", "trakt", 'Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a> (any name; redirect URI <code>urn:ietf:wg:oauth:2.0:oob</code>)', settings.trakt_client_id, "Not set")}
+      <div class="trakt-auth" id="trakt-auth">
+        <label class="field"><span class="small muted" style="display:block;margin-bottom:4px">Trakt Client Secret (only needed to sign in, for your recommendations, watchlist and private lists)</span>
+          <input type="password" id="s-trakt-secret" value="${esc(settings.trakt_client_secret || "")}" placeholder="Not set" autocomplete="off"></label>
+        <div class="row trakt-signin">${st.trakt_user
+          ? `<span class="ok small">✓ Signed in to Trakt as <b>${esc(st.trakt_user)}</b></span><button type="button" class="ghost small danger" id="trakt-out">Sign out</button>`
+          : `<button type="button" id="trakt-in">Sign in to Trakt</button><span class="small muted">Adds “Recommended for you”, your watchlist and your own lists.</span>`}</div>
+      </div>
       ${keyField("s-mdb", "mdblist", 'MDBList API key — <a href="https://mdblist.com/preferences/" target="_blank" rel="noopener">get one free</a> under API Access (optional: public links work without it)', settings.mdblist_key, "Not set")}
       <p class="small muted" style="margin:0">Test checks the key as typed, so you can try it before saving.</p>
       <div class="row end"><button class="primary" id="s-save">Save</button></div>
@@ -1513,8 +1593,18 @@ async function viewSettings() {
   arrSettings();
   if (st.connected) libraryPicker($("#lib-picker"));
   $("#s-save").onclick = async () => {
-    await api("POST", "/api/settings", { tmdb_key: $("#s-tmdb").value, trakt_client_id: $("#s-trakt").value, mdblist_key: $("#s-mdb").value });
+    await api("POST", "/api/settings", { tmdb_key: $("#s-tmdb").value, trakt_client_id: $("#s-trakt").value,
+      trakt_client_secret: $("#s-trakt-secret").value, mdblist_key: $("#s-mdb").value });
     await refreshStatus(); toast("Saved"); viewSettings();
+  };
+  if ($("#trakt-in")) $("#trakt-in").onclick = async () => {
+    await api("POST", "/api/settings", { trakt_client_id: $("#s-trakt").value, trakt_client_secret: $("#s-trakt-secret").value });
+    traktSignIn();
+  };
+  if ($("#trakt-out")) $("#trakt-out").onclick = async () => {
+    const ok = await confirmBox("Sign out of Trakt?", "Collections that use your Trakt recommendations, watchlist or private lists will stop updating until you sign in again.", "Sign out");
+    if (!ok) return;
+    await api("POST", "/api/trakt/auth/signout"); await refreshStatus(); viewSettings();
   };
   $("#reconnect").onclick = async () => { await api("POST", "/api/disconnect"); S.libs = []; S.options = {}; await refreshStatus(); location.hash = "#/setup"; };
   $("#disconnect").onclick = async () => {

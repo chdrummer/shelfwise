@@ -25,7 +25,7 @@ The easy way to build and manage Plex collections. No YAML required.
 | --- | --- | --- |
 | Your library | nothing | genre, decade, year range, studio, actor, director, content rating, watched/unwatched, recently added, minimum rating |
 | TMDB | free API key | trending, popular, top rated, now playing, any list, any collection (franchise), keyword |
-| Trakt | free Client ID | trending, popular, most watched this week, anticipated, any public list |
+| Trakt | free Client ID (plus Client Secret to sign in) | trending, popular, most watched / recommended / collected by period, box office, any public list; signed in: recommended for you, your watchlist, your collection, your private lists |
 | MDBList | nothing (free key optional) | any public list link; with a key, pick from your own lists or search MDBList |
 | IMDb | nothing | award winners and nominees (Oscars, Golden Globes, BAFTA, Cannes, Emmys…), Top 250 and other charts, any public list |
 | Letterboxd | nothing | any public list or watchlist (each film is looked up once, then remembered) |
@@ -89,7 +89,8 @@ services:
 | --- | --- |
 | `plex_search`, `smart_filter`, `plex_all` (`all`/`any`; genre, year, decade, studio, network, actor, director, content_rating, unplayed, added, audience/critic rating, title) | library source |
 | `tmdb_collection`, `tmdb_list`, `tmdb_trending_*`, `tmdb_popular`, `tmdb_top_rated`, `tmdb_now_playing`, `tmdb_upcoming`, `tmdb_airing_today`, `tmdb_on_the_air`, `tmdb_discover` (keywords) | TMDB source |
-| `trakt_list`, `trakt_trending`, `trakt_popular`, `trakt_watched_weekly`, `trakt_anticipated` | Trakt source |
+| `trakt_list`, `trakt_chart` (with time period and country/language/genre/year filters), `trakt_trending`, `trakt_popular`, `trakt_watched_*`, `trakt_recommended_*`, `trakt_anticipated`, `trakt_boxoffice` | Trakt source |
+| `trakt_recommendations`, `trakt_watchlist`, `trakt_collection`, `trakt_userlist` | Trakt source (sign in to Trakt in Settings) |
 | `mdblist_list` | MDBList source |
 | `filters`, `sync_mode`, `summary`, `sort_title`, `collection_order`, `visible_library/home/shared` | collection options |
 | `templates` with `<<variables>>` | expanded |
@@ -113,10 +114,6 @@ pytest -q
 
 The backend is FastAPI + python-plexapi + SQLite. The UI is plain HTML/CSS/JS in `app/static` (no build step).
 API docs: `http://localhost:8765/api/docs`.
-
-## Roadmap ideas
-
-- Trakt sign-in (personal recommendations)
 
 ## License
 
