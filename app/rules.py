@@ -15,7 +15,7 @@ from .sources import external
 log = logging.getLogger("shelfwise.rules")
 
 SCHEDULES = {"manual": None, "6h": 6 * 3600, "daily": 86400, "weekly": 7 * 86400}
-SOURCE_TYPES = ("plex", "tmdb", "trakt", "mdblist", "items")
+SOURCE_TYPES = ("plex", "tmdb", "trakt", "mdblist", "imdb", "letterboxd", "items")
 
 _run_locks: dict = {}         # one build per collection at a time
 _run_locks_guard = threading.Lock()

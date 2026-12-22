@@ -255,10 +255,6 @@ def _imdb_search_to_tmdb(block: dict, name: str, notes: list) -> Optional[dict]:
     """Rebuild a Kometa imdb_search as a TMDB Discover source (IMDb has no API)."""
     if not isinstance(block, dict):
         return None
-    if any(k.split(".")[0] == "event" for k in block):
-        notes.append("IMDb award searches can't be rebuilt from TMDB (it has no award data). "
-                     "Point this collection at an award list on MDBList or Trakt instead.")
-        return None
     s: dict = {"type": "tmdb", "list": "discover"}
     left_out = []
     for k, v in block.items():
@@ -305,6 +301,74 @@ def _imdb_search_to_tmdb(block: dict, name: str, notes: list) -> Optional[dict]:
     return s
 
 
+def _imdb_award_search(block: dict, notes: list) -> dict:
+    """Kometa imdb_search with award events: kept as a real IMDb search."""
+    from .sources.imdb import SEARCH_KEYS
+    search, left_out = {}, []
+    for k, v in block.items():
+        k = str(k)
+        if v in (None, "", []):
+            continue
+        if k in SEARCH_KEYS:
+            search[k] = ",".join(str(x) for x in v) if isinstance(v, list) else v
+        else:
+            left_out.append(k)
+    if left_out:
+        notes.append("Left out IMDb search options: " + ", ".join(left_out) + ".")
+    search.setdefault("limit", 250)
+    return {"type": "imdb", "mode": "search", "search": search}
+
+
+def _imdb_sources(k: str, val, notes: list) -> list:
+    out = []
+    for v in _as_list(val):
+        if k == "imdb_chart":
+            chart = (v.get("chart") if isinstance(v, dict) else v) or ""
+            from .sources.imdb import CHARTS
+            if str(chart) in CHARTS:
+                src = {"type": "imdb", "mode": "chart", "chart": str(chart)}
+                if isinstance(v, dict) and str(v.get("limit", "")).isdigit():
+                    src["limit"] = int(v["limit"])
+                out.append(src)
+            else:
+                notes.append(f"IMDb chart '{chart}' isn't supported.")
+        elif k == "imdb_award":
+            if not isinstance(v, dict) or not v.get("event_id"):
+                continue
+            key = "event.winning" if _bool(v.get("winning")) else "event"
+            out.append({"type": "imdb", "mode": "search", "search": {key: str(v["event_id"]), "limit": 1000}})
+            if any(x in v for x in ("event_year", "category_filter", "award_filter")):
+                notes.append("IMDb award year and category filters were left out (all years and categories are used).")
+        else:  # imdb_list
+            url = (v.get("list_id") or v.get("url")) if isinstance(v, dict) else v
+            if not url:
+                continue
+            src = {"type": "imdb", "mode": "list", "url": str(url)}
+            if isinstance(v, dict) and str(v.get("limit", "")).isdigit() and int(v["limit"]) > 0:
+                src["limit"] = int(v["limit"])
+            if isinstance(v, dict) and v.get("sort_by"):
+                notes.append(f"IMDb list sort '{v['sort_by']}' left out; the list's own order is used.")
+            out.append(src)
+    return out
+
+
+def _letterboxd_sources(val, notes: list) -> list:
+    out = []
+    for v in _as_list(val):
+        url = v.get("url") if isinstance(v, dict) else v
+        if not url or not str(url).startswith(("http", "boxd.it", "letterboxd.com")):
+            continue
+        src = {"type": "letterboxd", "url": str(url)}
+        if isinstance(v, dict):
+            if str(v.get("limit", "")).isdigit() and int(v["limit"]) > 0:
+                src["limit"] = int(v["limit"])
+            extra = [x for x in v if x not in ("url", "limit")]
+            if extra:
+                notes.append("Letterboxd list filters (" + ", ".join(extra) + ") were left out.")
+        out.append(src)
+    return out
+
+
 def convert_collection(name: str, col: dict, templates: dict) -> dict:
     notes: list = []
     col = _expand_template(dict(col or {}), templates, name, notes)
@@ -329,11 +393,18 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
             rule.setdefault("sort", "source")
         elif k == "imdb_search":
             for block in (val if isinstance(val, list) else [val]):
+                if isinstance(block, dict) and any(str(x).split(".")[0] == "event" for x in block):
+                    rule["sources"].append(_imdb_award_search(block, notes))
+                    continue
                 src = _imdb_search_to_tmdb(block, rule["name"], notes)
                 if src:
                     rule["sources"].append(src)
                     notes.append("Rebuilt with TMDB's search (IMDb has no API), so results will be close "
                                  "to Kometa's but not identical.")
+        elif k in ("imdb_list", "imdb_chart", "imdb_award"):
+            rule["sources"].extend(_imdb_sources(k, val, notes))
+        elif k in ("letterboxd_list", "letterboxd_list_details"):
+            rule["sources"].extend(_letterboxd_sources(val, notes))
         elif k in ("tmdb_list", "tmdb_list_details"):
             rule["sources"].extend({"type": "tmdb", "list": "list", "id": i} for i in _ids(val))
         elif k in TMDB_CHARTS:
@@ -441,7 +512,7 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
 
     for b in skipped_builders:
         notes.insert(0, f"Source '{b}' isn't supported yet.")
-    info_only = ("Poster file not imported", "Built as a regular collection", "MDBList sort",
+    info_only = ("Poster file not imported", "Built as a regular collection", "MDBList sort", "IMDb list sort",
                  "Labels aren't", "This collection has no source")
     if not rule["sources"] and not any(n.startswith(("Source", "Trakt chart", "Template", "IMDb award")) for n in notes):
         notes.insert(0, "This collection has no source in the file (maybe it's commented out), so there's nothing to build.")

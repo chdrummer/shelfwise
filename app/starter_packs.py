@@ -111,6 +111,41 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
                   sort="source"),
         ],
     })
+    if is_movie:
+        def award(name, key, winners=True):
+            q = {("event.winning" if winners else "event"): key, "type": "movie,tv_movie", "limit": 1000}
+            return _rule(lib, name, [{"type": "imdb", "mode": "search", "search": q}], sort="release_desc")
+        out.append({
+            "id": "awards", "title": "Awards & IMDb",
+            "description": "Award winners and IMDb's charts. No key needed.",
+            "needs": None,
+            "rules": [
+                award("Oscar Best Picture Winners", "oscar_picture"),
+                award("Oscar Winners", "oscar_picture,oscar_director"),
+                award("Oscar Nominees", "oscar_picture,oscar_director", winners=False),
+                award("Golden Globe Winners", "golden"),
+                award("BAFTA Winners", "bafta"),
+                award("Cannes Winners", "cannes"),
+                award("Sundance Winners", "sundance"),
+                award("National Film Registry", "national_film_board_preserved", winners=False),
+                _rule(lib, "IMDb Top 250", [{"type": "imdb", "mode": "chart", "chart": "top_movies"}], sort="source"),
+                _rule(lib, "IMDb Most Popular", [{"type": "imdb", "mode": "chart", "chart": "popular_movies"}],
+                      sort="source"),
+            ],
+        })
+    else:
+        out.append({
+            "id": "awards", "title": "Awards & IMDb",
+            "description": "Emmy winners and IMDb's charts. No key needed.",
+            "needs": None,
+            "rules": [
+                _rule(lib, "Emmy Winners", [{"type": "imdb", "mode": "search", "search": {
+                    "event.winning": "emmy", "type": "tv_series,tv_mini_series", "limit": 1000}}]),
+                _rule(lib, "IMDb Top 250 Shows", [{"type": "imdb", "mode": "chart", "chart": "top_shows"}], sort="source"),
+                _rule(lib, "IMDb Most Popular Shows", [{"type": "imdb", "mode": "chart", "chart": "popular_shows"}],
+                      sort="source"),
+            ],
+        })
     return [p for p in out if p["rules"]]
 
 
@@ -119,5 +154,6 @@ KOMETA_DEFAULTS = {
     "genre": "genres", "decade": "decades", "studio": "studios", "network": "studios",
     "content_rating_us": "content_ratings", "content_rating_uk": "content_ratings",
     "content_rating_mal": "content_ratings", "basic": "essentials", "tmdb": "tmdb", "trakt": "trakt",
-    "seasonal": "seasonal",
+    "seasonal": "seasonal", "imdb": "awards", "oscars": "awards", "golden": "awards", "bafta": "awards",
+    "cannes": "awards", "sundance": "awards", "emmy": "awards",
 }

@@ -7,7 +7,7 @@ The easy way to build and manage Plex collections. No YAML required.
 - **Preview before anything changes.** Every collection shows its posters, what's new (+) and what will be removed (−), plus titles on a list that you don't own yet.
 - **Kometa import.** Paste or drop your Kometa / Plex Meta Manager files. Each collection is marked *ready*, *partly supported* or *not supported yet*, with notes on what was skipped. Imports arrive as drafts, and nothing is built until you preview it.
 - **Posters.** Make collection posters in one click: a mosaic of the collection's own posters, a spotlight with a blurred backdrop, a clean title card, official TMDB franchise artwork, or your own image. Pick a color (or let it match the posters) and a lettering style, see it live, and apply it to one collection or a whole library. Posters update by themselves when a collection's contents change.
-- **Radarr & Sonarr.** Titles on a TMDB, Trakt or MDBList source that you don't own can be sent to Radarr (movies) or Sonarr (shows): per collection on each build, with a cap per build, or with one button from the preview. Titles already there are skipped, and everything added gets a tag so it's easy to find.
+- **Radarr & Sonarr.** Titles on a TMDB, Trakt, MDBList, IMDb or Letterboxd source that you don't own can be sent to Radarr (movies) or Sonarr (shows): per collection on each build, with a cap per build, or with one button from the preview. Titles already there are skipped, and everything added gets a tag so it's easy to find.
 - **Seasonal collections.** Show a collection only part of the year (Halloween in October, Christmas in December, or any dates, even across New Year). In season it's built and pinned to Home; outside it's hidden from Home, removed until next year, or left alone. A Seasonal starter pack and Kometa's `schedule: range(...)` / `delete_not_scheduled` / `default: seasonal` carry over.
 - **Arrange.** Drag collections into the order you want (arrows on phones). Shelfwise sets the sort titles in Plex for you.
 - **Keeps itself up to date.** Each collection rebuilds every 6 hours, daily, weekly or only when you click Build.
@@ -27,6 +27,8 @@ The easy way to build and manage Plex collections. No YAML required.
 | TMDB | free API key | trending, popular, top rated, now playing, any list, any collection (franchise), keyword |
 | Trakt | free Client ID | trending, popular, most watched this week, anticipated, any public list |
 | MDBList | nothing (free key optional) | any public list link; with a key, pick from your own lists or search MDBList |
+| IMDb | nothing | award winners and nominees (Oscars, Golden Globes, BAFTA, Cannes, Emmys…), Top 250 and other charts, any public list |
+| Letterboxd | nothing | any public list or watchlist (each film is looked up once, then remembered) |
 | Hand-picked | nothing | search your library and pick titles |
 
 You can combine several sources in one collection (they're merged), then narrow the result with
@@ -93,9 +95,11 @@ services:
 | `templates` with `<<variables>>` | expanded |
 | `config.yml` `- default: genre / decade / studio / network / content_rating_* / basic / tmdb / trakt` | matching starter pack |
 | `radarr_add_missing`, `sonarr_add_missing` | "Send missing titles" turned on (10 per build) |
-| `imdb_search` | rebuilt as a TMDB search (genres, keywords, years, rating, votes, language, studio); award searches aren't possible |
+| `imdb_search` | award searches (`event`, `event.winning`) run on IMDb; others are rebuilt as a TMDB search (genres, keywords, years, rating, votes, language, studio) |
+| `imdb_list`, `imdb_chart`, `imdb_award` | IMDb source |
+| `letterboxd_list`, `letterboxd_list_details` | Letterboxd source (list filters like `note` and `rating` are left out) |
 | `collection`, `filepath` filters, `filters:` lists | supported |
-| `imdb_list`, `letterboxd_*`, `anidb_*`, `mal_*`, `tautulli_*`, posters, overlays, labels, other Radarr/Sonarr options | listed as "not supported yet" |
+| `anidb_*`, `mal_*`, `tautulli_*`, posters, overlays, labels, other Radarr/Sonarr options | listed as "not supported yet" |
 
 Shelfwise is happy to run alongside Kometa. If you keep using Kometa for overlays and metadata, just don't let both manage the same collection.
 
@@ -112,7 +116,6 @@ API docs: `http://localhost:8765/api/docs`.
 
 ## Roadmap ideas
 
-- Letterboxd lists and IMDb lists
 - Trakt sign-in (personal recommendations)
 
 ## License

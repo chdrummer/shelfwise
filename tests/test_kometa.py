@@ -53,10 +53,11 @@ def test_parse_collections():
     assert a24["rule"]["sources"][0]["filters"] == {"studio": ["A24"]}
     assert a24["rule"]["sort"] == "release_asc"
     assert c["MCU"]["rule"]["sources"] == [{"type": "tmdb", "list": "collection", "id": "131292"}]
-    assert c["IMDb"]["status"] == "unsupported"
+    assert c["IMDb"]["status"] == "ready"
+    assert c["IMDb"]["rule"]["sources"][0]["type"] == "imdb"
     assert c["Mixed"]["status"] == "ready"  # a poster file alone is just a note
     assert len(c["Any"]["rule"]["sources"]) == 2  # union of two decades
-    assert res["summary"] == {"ready": 5, "partial": 0, "unsupported": 1}
+    assert res["summary"] == {"ready": 6, "partial": 0, "unsupported": 0}
 
 
 def test_config_defaults():

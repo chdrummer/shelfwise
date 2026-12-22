@@ -15,6 +15,8 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from .sources import imdb as imdb_source
+
 from . import config, db, kometa_import, plex_auth, poster_service, posters, rules, seasons, starter_packs
 from .backend import Backend
 from .demo_backend import DemoBackend
@@ -161,6 +163,8 @@ def meta():
                         "Family", "Fantasy", "History", "Horror", "Music", "Musical", "Mystery", "Romance",
                         "Science Fiction", "Sport", "Thriller", "War", "Western"],
         "trakt_charts": TRAKT_CHARTS,
+        "imdb_charts": {k: v[0] for k, v in imdb_source.CHARTS.items()},
+        "imdb_awards": {k: v[0] for k, v in imdb_source.EVENTS.items()},
         "filter_keys": FILTER_KEYS,
         "season_presets": seasons.PRESETS,
         "season_outside": seasons.OUTSIDE,

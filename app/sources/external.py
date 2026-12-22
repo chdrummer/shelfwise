@@ -1,4 +1,4 @@
-"""External list sources: TMDB, Trakt and MDBList.
+"""External list sources: TMDB, Trakt, MDBList, IMDb and Letterboxd.
 
 Each fetcher returns a list of dicts: {tmdb, imdb, tvdb, title, year}, in list order.
 """
@@ -389,6 +389,18 @@ def fetch(source: dict, media: str, settings: dict) -> list[dict]:
         return mdblist(source, media, settings.get("mdblist_key", ""))
     if t == "trakt":
         return trakt(source, media, settings.get("trakt_client_id", ""))
+    if t == "imdb":
+        from . import imdb
+        try:
+            return imdb.fetch(source, media)
+        except imdb.ImdbError as e:
+            raise SourceError(str(e))
+    if t == "letterboxd":
+        from . import letterboxd
+        try:
+            return letterboxd.fetch(source, media)
+        except letterboxd.LetterboxdError as e:
+            raise SourceError(str(e))
     raise SourceError(f"Unknown source type '{t}'.")
 
 
@@ -414,6 +426,12 @@ def describe(source: dict) -> str:
         return f"MDBList · {source['name']}" if source.get("name") else "MDBList list"
     if t == "trakt":
         return "Trakt list" if source.get("url") else f"Trakt · {TRAKT_CHARTS.get(source.get('chart'), '')}"
+    if t == "imdb":
+        from . import imdb
+        return imdb.describe(source)
+    if t == "letterboxd":
+        from . import letterboxd
+        return letterboxd.describe(source)
     if t == "items":
         return "Hand-picked items"
     return t or "?"

@@ -119,6 +119,16 @@ function sourceLabel(s) {
   }
   if (s.type === "trakt") return s.url ? "Trakt list" : "Trakt · " + ((m.trakt_charts || {})[s.chart] || s.chart);
   if (s.type === "mdblist") return s.name ? `MDBList · ${s.name}` : "MDBList list";
+  if (s.type === "imdb") {
+    if (s.mode === "list") return "IMDb list";
+    if (s.mode === "chart") return "IMDb · " + ((m.imdb_charts || {})[s.chart] || s.chart);
+    const q = s.search || {}, ev = q["event.winning"] || q.event;
+    return ev ? `IMDb · ${(m.imdb_awards || {})[ev] || ev} ${q["event.winning"] ? "winners" : "nominees"}` : "IMDb search";
+  }
+  if (s.type === "letterboxd") {
+    const mm = String(s.url || "").match(/letterboxd\.com\/([^/]+)\/(list|watchlist)(?:\/([^/?#]+))?/i);
+    return mm ? (mm[2] === "watchlist" ? `Letterboxd · ${mm[1]}'s watchlist` : `Letterboxd · ${(mm[3] || "").replace(/-/g, " ")}`) : "Letterboxd list";
+  }
   if (s.type === "items") return `${(s.keys || []).length} hand-picked titles`;
   return s.type;
 }
@@ -869,6 +879,45 @@ async function sendMissing(rule, count) {
 // ---------------------------------------------------------------------------
 // MDBList source picker
 // ---------------------------------------------------------------------------
+function imdbSource(body, s, rule, changed, rerender) {
+  const m = S.meta;
+  const lib = S.libs.find((l) => l.key === rule.library);
+  const isShow = lib && lib.type === "show";
+  s.mode = s.mode || (s.url ? "list" : s.chart ? "chart" : "award");
+  const mode = s.mode === "search" ? "award" : s.mode;
+  const q = (s.search = s.search || {});
+  const ev = q["event.winning"] || q.event || "";
+  const extra = Object.keys(q).filter((k) => !["event", "event.winning", "limit", "type"].includes(k));
+  const tab = (k, label) => `<button type="button" class="pill ${mode === k ? "on" : ""}" data-mode="${k}">${label}</button>`;
+  body.innerHTML = `<div class="row" style="gap:6px;margin-bottom:10px">${tab("award", "Awards")}${tab("chart", "A chart")}${tab("list", "A list link")}</div>
+    ${mode === "award" ? `<div class="grid2"><label class="field"><span>Award</span><select data-ev>${Object.entries(m.imdb_awards).map(([k, v]) => `<option value="${esc(k)}" ${ev === k ? "selected" : ""}>${esc(v)}</option>`).join("")}${ev && !m.imdb_awards[ev] ? `<option value="${esc(ev)}" selected>${esc(ev)}</option>` : ""}</select></label>
+        <label class="field"><span>How many</span><input type="number" data-limit value="${q.limit || 500}"></label></div>
+        <label class="check"><input type="checkbox" data-win ${q["event.winning"] ? "checked" : ""}> Winners only (otherwise every nominee)</label>
+        ${extra.length ? `<p class="small muted" style="margin:6px 0 0">Also filtered by: ${esc(extra.join(", "))} (from your import).</p>` : ""}`
+    : mode === "chart" ? `<div class="grid2"><label class="field"><span>Chart</span><select data-f="chart">${Object.entries(m.imdb_charts).map(([k, v]) => `<option value="${k}" ${s.chart === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
+        <label class="field"><span>How many (optional)</span><input type="number" data-f="limit" value="${s.limit || ""}" placeholder="All"></label></div>`
+    : `<div class="grid2"><label class="field"><span>IMDb list link</span><input type="url" data-f="url" value="${esc(s.url || "")}" placeholder="https://www.imdb.com/list/ls055592025/"></label>
+        <label class="field"><span>How many (optional)</span><input type="number" data-f="limit" value="${s.limit || ""}" placeholder="All"></label></div>
+        <p class="small muted" style="margin:6px 0 0">The list has to be public on IMDb.</p>`}`;
+  $$("[data-mode]", body).forEach((b) => (b.onclick = () => {
+    const k = b.dataset.mode;
+    for (const x of ["url", "chart", "limit", "search"]) delete s[x];
+    s.mode = k === "award" ? "search" : k;
+    if (k === "award") s.search = { "event.winning": "oscar_picture,oscar_director", limit: 500 };
+    if (k === "chart") s.chart = isShow ? "top_shows" : "top_movies";
+    if (k === "list") s.url = "";
+    rerender(); changed();
+  }));
+  if (mode === "award") {
+    s.mode = "search";
+    const setType = () => { q.type = q.type || (isShow ? "tv_series,tv_mini_series" : "movie,tv_movie"); };
+    setType();
+    $("[data-ev]", body).onchange = (e) => { const win = !!q["event.winning"]; delete q.event; delete q["event.winning"]; q[win ? "event.winning" : "event"] = e.target.value; changed(); };
+    $("[data-win]", body).onchange = (e) => { const v = q["event.winning"] || q.event; delete q.event; delete q["event.winning"]; q[e.target.checked ? "event.winning" : "event"] = v; changed(); };
+    $("[data-limit]", body).oninput = (e) => { q.limit = parseInt(e.target.value, 10) || 500; changed(); };
+  }
+}
+
 function mdbSource(body, s, rule, onPick) {
   const hasKey = S.status.has_mdblist || S.status.demo;
   const lib = S.libs.find((l) => l.key === rule.library);
@@ -931,6 +980,8 @@ const NEW_SOURCES = {
   tmdb: { label: "TMDB list", hint: "Trending, popular, franchises", make: () => ({ type: "tmdb", list: "trending_week", limit: 50 }) },
   trakt: { label: "Trakt", hint: "Charts or any public list", make: () => ({ type: "trakt", chart: "trending", limit: 50 }) },
   mdblist: { label: "MDBList", hint: "Your lists, search, or a link", make: () => ({ type: "mdblist", url: "" }) },
+  imdb: { label: "IMDb", hint: "Awards, charts or any public list", make: () => ({ type: "imdb", mode: "award", search: { "event.winning": "oscar_picture,oscar_director", limit: 500 } }) },
+  letterboxd: { label: "Letterboxd", hint: "Any public list", make: () => ({ type: "letterboxd", url: "" }) },
   items: { label: "Hand-pick titles", hint: "Choose exactly what goes in", make: () => ({ type: "items", keys: [], titles: {} }) },
 };
 
@@ -1063,6 +1114,14 @@ async function viewEditor(id, params) {
         }));
       } else if (s.type === "mdblist") {
         mdbSource(body, s, rule, () => { renderSources(); changed(); });
+      } else if (s.type === "imdb") {
+        imdbSource(body, s, rule, changed, renderSources);
+      } else if (s.type === "letterboxd") {
+        const lib = S.libs.find((l) => l.key === rule.library);
+        body.innerHTML = `<div class="grid2"><label class="field"><span>Letterboxd list link</span><input type="url" data-f="url" value="${esc(s.url || "")}" placeholder="https://letterboxd.com/user/list/list-name/"></label>
+          <label class="field"><span>How many (optional)</span><input type="number" data-f="limit" value="${s.limit || ""}" placeholder="All"></label></div>
+          <p class="small muted" style="margin:6px 0 0">The first build looks up each film once, so a long list can take a minute. After that it's quick.</p>
+          ${lib && lib.type === "show" ? '<p class="small danger">Letterboxd lists are films, so nothing will match a TV library.</p>' : ""}`;
       } else if (s.type === "items") {
         s.titles = s.titles || {};
         body.innerHTML = `<input type="text" placeholder="Search your library…" data-search>

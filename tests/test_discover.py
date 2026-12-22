@@ -49,4 +49,6 @@ def test_kometa_imdb_search_mapping():
                  "date_to": "2024-12-31", "min_votes": 100, "sort": "rating", "limit": 500}
     assert c["status"] == "partial" and c["rule"]["limit"] == 250
     aw = convert_collection("Oscar Winners", {"imdb_search": {"event.winning": "oscar_picture"}}, {})
-    assert aw["status"] == "unsupported"
+    assert aw["status"] == "ready"
+    assert aw["rule"]["sources"] == [{"type": "imdb", "mode": "search",
+                                      "search": {"event.winning": "oscar_picture", "limit": 250}}]
