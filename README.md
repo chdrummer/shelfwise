@@ -15,6 +15,10 @@ The easy way to build and manage Plex collections. No YAML required.
 
 ![Collections page](docs/collections.png)
 
+| Start a collection | Live preview while you edit | On your phone |
+| --- | --- | --- |
+| ![New collection](docs/new-collection.png) | ![Editor with preview](docs/editor.png) | ![Phone](docs/mobile.png) |
+
 ## Sources
 
 | Source | Needs | Examples |
