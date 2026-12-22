@@ -750,9 +750,31 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 app.mount("/fonts", StaticFiles(directory=Path(__file__).parent / "fonts"), name="fonts")
 
 
+def _asset_version() -> str:
+    import hashlib
+    h = hashlib.sha1()
+    for name in ("app.js", "style.css"):
+        try:
+            h.update((STATIC / name).read_bytes())
+        except OSError:
+            pass
+    return h.hexdigest()[:10]
+
+
+_INDEX_HTML: str | None = None
+
+
 @app.get("/")
 def index():
-    return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+    # Stamp asset URLs with a content hash so browsers pick up new versions
+    # right after the container updates, instead of serving cached JS/CSS.
+    global _INDEX_HTML
+    if _INDEX_HTML is None:
+        v = _asset_version()
+        _INDEX_HTML = ((STATIC / "index.html").read_text()
+                       .replace('/static/app.js"', f'/static/app.js?v={v}"')
+                       .replace('/static/style.css"', f'/static/style.css?v={v}"'))
+    return Response(_INDEX_HTML, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
 
 # ---------------------------------------------------------------------------
