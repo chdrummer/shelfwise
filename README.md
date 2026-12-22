@@ -70,6 +70,7 @@ services:
 | `PUID` / `PGID` | `99` / `100` | User and group the app runs as |
 | `TZ` | `Etc/UTC` | Time zone |
 | `AUTH_PASSWORD` | *(empty)* | Optional UI password (HTTP basic auth, any username) |
+| `BUILD_WORKERS` | `3` | How many collections are built at the same time (1–8) |
 | `DEMO` | `false` | Start on a pretend library so you can look around |
 | `PORT` | `8765` | Port inside the container |
 

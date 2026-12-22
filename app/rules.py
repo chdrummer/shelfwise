@@ -17,7 +17,14 @@ log = logging.getLogger("shelfwise.rules")
 SCHEDULES = {"manual": None, "6h": 6 * 3600, "daily": 86400, "weekly": 7 * 86400}
 SOURCE_TYPES = ("plex", "tmdb", "trakt", "mdblist", "items")
 
-_run_lock = threading.Lock()
+_run_locks: dict = {}         # one build per collection at a time
+_run_locks_guard = threading.Lock()
+_arr_lock = threading.Lock()  # Radarr/Sonarr adds go one at a time, so shared titles aren't sent twice
+
+
+def _lock_for(cid: int) -> threading.Lock:
+    with _run_locks_guard:
+        return _run_locks.setdefault(cid, threading.Lock())
 
 
 class RuleError(ValueError):
@@ -209,7 +216,7 @@ def settings_dict() -> dict:
 
 def run_collection(cid: int, backend: Backend) -> dict:
     """Build/update one collection in Plex and record the result."""
-    with _run_lock:
+    with _lock_for(cid):
         row = db.get_collection(cid)
         if row is None:
             raise RuleError("Collection not found.")
@@ -234,7 +241,9 @@ def run_collection(cid: int, backend: Backend) -> dict:
                     from . import arr
                     lib = backend.library(rule["library"])
                     try:
-                        sent = arr.add_missing(lib.type if lib else "movie", res.missing, rule["arr"])
+                        with _arr_lock:
+                            sent = arr.add_missing(lib.type if lib else "movie", res.missing,
+                                                   rule["arr"])
                         result["message"] += f", {arr.summary(sent)}"
                     except arr.ArrError as e:
                         result["message"] += f" ({e})"
@@ -255,6 +264,30 @@ def run_collection(cid: int, backend: Backend) -> dict:
             result = {"status": "error", "message": f"{e.__class__.__name__}: {e}"}
         db.record_run(cid, result["status"], result["message"])
         return result
+
+
+def run_many(ids: list, backend: Backend, workers: Optional[int] = None,
+             on_start=None, on_done=None) -> list[dict]:
+    """Build several collections, a few at a time. Results come back in the order of `ids`."""
+    from concurrent.futures import ThreadPoolExecutor
+    from . import config
+    workers = workers or config.BUILD_WORKERS
+
+    def one(cid):
+        if on_start:
+            on_start(cid)
+        try:
+            res = run_collection(cid, backend)
+        except Exception as e:
+            res = {"status": "error", "message": f"{e.__class__.__name__}: {e}"}
+        if on_done:
+            on_done(cid, res)
+        return res
+
+    if workers <= 1 or len(ids) <= 1:
+        return [one(c) for c in ids]
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="build") as pool:
+        return list(pool.map(one, ids))
 
 
 def position_sort_title(position: int, name: str) -> str:

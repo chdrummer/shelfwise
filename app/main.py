@@ -477,8 +477,8 @@ def create_bulk(body: dict = Body(...)):
     results = []
     if body.get("build"):
         b = backend()
-        for row in created:
-            results.append({"id": row["id"], **rules.run_collection(row["id"], b)})
+        ids = [row["id"] for row in created]
+        results = [{"id": cid, **res} for cid, res in zip(ids, rules.run_many(ids, b))]
     return {"created": len(created), "skipped": skipped, "results": results}
 
 
@@ -604,20 +604,34 @@ def build_drafts(body: dict = Body(default={})):
             raise HTTPException(409, "A batch build is already running.")
         _job.update(running=True, done=0, total=len(ids), current=None, ok=0, errors=0, finished=None)
 
+    active: dict = {}
+    names = {c["id"]: c["rule"]["name"] for c in db.list_collections()}
+
+    def show():
+        _job["current"] = " · ".join(active.values()) or None
+
+    def started(cid):
+        with _job_lock:
+            active[cid] = names.get(cid, f"#{cid}")
+            show()
+
+    def finished(cid, res):
+        with _job_lock:
+            active.pop(cid, None)
+            _job["errors" if res.get("status") == "error" else "ok"] += 1
+            _job["done"] += 1
+            show()
+
     def run():
         try:
+            todo = []
             for cid in ids:
                 row = db.get_collection(cid)
-                if not row or not row["rule"].get("draft"):
-                    _job["done"] += 1
-                    continue
-                _job["current"] = row["rule"]["name"]
-                res = rules.run_collection(cid, b)
-                if res.get("status") == "error":
-                    _job["errors"] += 1
+                if row and row["rule"].get("draft"):
+                    todo.append(cid)
                 else:
-                    _job["ok"] += 1
-                _job["done"] += 1
+                    _job["done"] += 1
+            rules.run_many(todo, b, on_start=started, on_done=finished)
         finally:
             _job.update(running=False, current=None, finished=time.time())
     threading.Thread(target=run, daemon=True).start()
@@ -632,11 +646,9 @@ def job_status():
 @app.post("/api/run-all")
 def run_all():
     b = backend()
-    out = []
-    for row in db.list_collections():
-        if row["rule"].get("enabled", True) and not row["rule"].get("draft"):
-            out.append({"id": row["id"], "name": row["rule"]["name"], **rules.run_collection(row["id"], b)})
-    return out
+    rows = [r for r in db.list_collections() if r["rule"].get("enabled", True) and not r["rule"].get("draft")]
+    results = rules.run_many([r["id"] for r in rows], b)
+    return [{"id": r["id"], "name": r["rule"]["name"], **res} for r, res in zip(rows, results)]
 
 
 @app.post("/api/preview")
@@ -788,9 +800,9 @@ def scheduled_tick():
     b = backend(required=False)
     if b is None:
         return
-    for cid in rules.due_collections():
-        res = rules.run_collection(cid, b)
+    def done(cid, res):
         log.info("Scheduled build of #%s: %s", cid, res.get("message"))
+    rules.run_many(list(rules.due_collections()), b, on_done=done)
 
 
 def startup():

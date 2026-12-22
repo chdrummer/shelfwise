@@ -15,6 +15,8 @@ AUTH_PASSWORD = os.environ.get("AUTH_PASSWORD", "").strip()
 DEMO = os.environ.get("DEMO", "").lower() in ("1", "true", "yes")
 
 PORT = int(os.environ.get("PORT", "8765"))
+# How many collections are built at the same time. Plex handles a few at once well.
+BUILD_WORKERS = max(1, min(8, int(os.environ.get("BUILD_WORKERS", "3") or 3)))
 
 # Label added to every collection Shelfwise manages in Plex.
 MANAGED_LABEL = "Shelfwise"

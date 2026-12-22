@@ -42,3 +42,27 @@ def test_plex_filter_translation():
     assert plex_filters({}) == {}
     f = plex_filters({"genres": ["A", "B"], "genre_mode": "all"})
     assert f == {"and": [{"genre": "A"}, {"genre": "B"}]}
+
+
+def test_run_many_builds_in_parallel(monkeypatch):
+    import threading
+    import time as _t
+    from app import rules as r
+
+    running, peak, lock = [0], [0], threading.Lock()
+
+    def slow(cid, backend):
+        with lock:
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+        _t.sleep(0.1)
+        with lock:
+            running[0] -= 1
+        return {"status": "ok", "message": f"built {cid}"}
+
+    monkeypatch.setattr(r, "run_collection", slow)
+    t = _t.time()
+    out = r.run_many(list(range(9)), None, workers=3)
+    assert [o["message"] for o in out] == [f"built {i}" for i in range(9)]
+    assert peak[0] == 3
+    assert _t.time() - t < 0.6  # 9 builds of 0.1s, three at a time
