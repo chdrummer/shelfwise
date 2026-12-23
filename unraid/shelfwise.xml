@@ -9,11 +9,15 @@
   <Support>https://github.com/chdrummer/shelfwise/issues</Support>
   <Project>https://github.com/chdrummer/shelfwise</Project>
   <Overview>The easy way to build and manage Plex collections. Sign in with Plex, pick starter packs (decades, genres, studios, trending lists), preview exactly what goes in before anything changes, and import your existing Kometa config. Everything happens in the web UI: no YAML required.</Overview>
-  <Category>MediaApp:Video MediaServer:Video Tools:</Category>
+  <Category>MediaApp:Video Tools:Utilities</Category>
   <WebUI>http://[IP]:[PORT:8765]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/chdrummer/shelfwise/main/unraid/shelfwise.xml</TemplateURL>
+  <Requires>A Plex Media Server you can sign in to.</Requires>
   <Icon>https://raw.githubusercontent.com/chdrummer/shelfwise/main/app/static/icon.png</Icon>
-  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <ExtraParams/>
+  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/collections-v2.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/new-collection-v2.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/editor-v2.png</Screenshot>
   <Description>The easy way to build and manage Plex collections. Sign in with Plex, pick starter packs, preview before building, and import your Kometa config.</Description>
   <Config Name="Web UI port" Target="8765" Default="8765" Mode="tcp" Description="Port for the Shelfwise web interface." Type="Port" Display="always" Required="true" Mask="false">8765</Config>
   <Config Name="Config" Target="/config" Default="/mnt/user/appdata/shelfwise" Mode="rw" Description="Where Shelfwise keeps its settings and collection rules." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/shelfwise</Config>

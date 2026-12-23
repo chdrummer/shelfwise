@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>Shelfwise is a single Docker app for building and managing Plex collections from a web UI, with no YAML. Sign in with Plex, pick starter packs or build your own collections from your library, TMDB, Trakt, MDBList, IMDb and Letterboxd, preview every change before it happens, and import an existing Kometa config. Questions, bugs and ideas are welcome on the GitHub issues page.</Profile>
+  <Icon>https://raw.githubusercontent.com/chdrummer/shelfwise/main/app/static/icon.png</Icon>
+  <WebPage>https://github.com/chdrummer/shelfwise</WebPage>
+</CommunityApplications>
