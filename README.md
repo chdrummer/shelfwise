@@ -6,6 +6,12 @@
 
 <p align="center">The easy way to build and manage Plex collections. No YAML required.</p>
 
+<p align="center"><img alt="Status: early development" src="https://img.shields.io/badge/status-early%20development-orange"></p>
+
+> [!WARNING]
+> **Shelfwise is in early development. Use it at your own risk.**
+> Things may change or break between updates. Shelfwise only touches collections it created (they carry the `Shelfwise` label in Plex), but it's still wise to back up your Plex database before your first big build, and to keep a backup of your collections (Settings → Backup & restore).
+
 - **Sign in with Plex.** Shelfwise finds your server and libraries on its own.
 - **Starter packs.** Decades, genres, studios, content ratings, "Recently Added", "Unwatched Gems", trending lists and more, built from what's actually in your library. Tick the ones you want and you're done.
 - **Preview before anything changes.** Every collection shows its posters, what's new (+) and what will be removed (−), plus titles on a list that you don't own yet.
