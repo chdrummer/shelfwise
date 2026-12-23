@@ -300,6 +300,26 @@ def test_settings(body: dict = Body(...)):
 
 
 # ---------------------------------------------------------------------------
+# Backup & restore
+# ---------------------------------------------------------------------------
+@app.get("/api/backup")
+def get_backup(keys: bool = False):
+    from . import backup
+    data = backup.export(backend(required=False), include_secrets=keys)
+    return JSONResponse(data, headers={"Content-Disposition": f'attachment; filename="{backup.filename()}"'})
+
+
+@app.post("/api/restore")
+def post_restore(body: dict = Body(...)):
+    from . import backup
+    try:
+        return backup.restore(body.get("data"), backend(required=False), mode=body.get("mode", "merge"),
+                              with_settings=bool(body.get("settings", True)))
+    except backup.BackupError as e:
+        raise HTTPException(400, str(e))
+
+
+# ---------------------------------------------------------------------------
 # Trakt sign-in
 # ---------------------------------------------------------------------------
 @app.get("/api/trakt/auth")
@@ -430,6 +450,17 @@ def hidden_libraries() -> set:
 def visible_libraries(b: Backend) -> list:
     hidden = hidden_libraries()
     return [l for l in b.libraries() if str(l.key) not in hidden]
+
+
+@app.post("/api/libraries/refresh")
+def refresh_libraries():
+    """Read every library again in full (catches anything the quick checks miss)."""
+    b = backend()
+    out = []
+    for lib in visible_libraries(b):
+        b.invalidate(lib.key)
+        out.append({"key": lib.key, "title": lib.title, "items": len(b.all_items(lib.key, fresh=True))})
+    return out
 
 
 @app.get("/api/libraries")

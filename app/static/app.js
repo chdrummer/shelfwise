@@ -414,6 +414,17 @@ async function viewHome() {
         await api("PUT", `/api/collections/${id}`, { rule: { ...c.rule, enabled: !c.rule.enabled } });
         toast(c.rule.enabled ? "Paused: it won't rebuild on its own" : "Resumed"); viewHome();
       }
+      if (a === "dup") {
+        closeMenus();
+        const names = new Set(S.collections.filter((x) => x.rule.library === c.rule.library).map((x) => x.rule.name.toLowerCase()));
+        let name = `${c.rule.name} (copy)`, n = 2;
+        while (names.has(name.toLowerCase())) name = `${c.rule.name} (copy ${n++})`;
+        const rule = JSON.parse(JSON.stringify(c.rule));
+        Object.assign(rule, { name, draft: true });
+        delete rule.sort_title;
+        try { const row = await api("POST", "/api/collections", { rule }); toast(`Made “${name}”. Change what you like, then build it.`); location.hash = `#/edit/${row.id}`; }
+        catch (err) { toast(err.message, true); }
+      }
       if (a === "del") {
         closeMenus();
         const ok = await confirmBox(`Delete “${c.rule.name}”?`, `${esc(S.status.app_name || "Shelfwise")} will stop managing it.`, "Delete",
@@ -429,6 +440,7 @@ async function viewHome() {
         m.innerHTML = `<button data-m="edit">${c.rule.draft ? "Preview & build" : "Edit"}</button>
           ${c.rule.draft ? "" : '<button data-m="run">Build now</button>'}
           ${c.rule.draft ? "" : `<button data-m="pause">${c.rule.enabled ? "Pause" : "Resume"}</button>`}
+          <button data-m="dup">Duplicate</button>
           <button class="danger" data-m="del">Delete</button>`;
         $$("[data-m]", m).forEach((x) => (x.onclick = () => act(x.dataset.m, x)));
         el.appendChild(m);
@@ -1538,7 +1550,7 @@ async function traktSignIn() {
     <p class="muted">Open <a href="${esc(info.url)}" target="_blank" rel="noopener">${esc(info.url.replace("https://", ""))}</a> and enter this code:</p>
     <div class="device-code">${esc(info.code)}</div>
     <p class="small muted" data-state><span class="spinner small-spin"></span> Waiting for you to approve it on Trakt…</p>
-    <div class="row end"><button type="button" class="modal-x">Cancel</button></div>`, (el) => {
+    <div class="row end"><button type="button" onclick="closeModal()">Cancel</button></div>`, (el) => {
     const obs = new MutationObserver(() => { if ($("#modal").hidden) { stop = true; obs.disconnect(); } });
     obs.observe($("#modal"), { attributes: true });
   });
@@ -1563,7 +1575,9 @@ async function viewSettings() {
       <p>${st.connected ? `Connected to <b>${esc(st.server_name)}</b>${st.demo ? " (demo data)" : ` at <code>${esc(st.server_url)}</code>`}.` : `<span class="danger">${esc(st.error || "Not connected")}</span>`}</p>
       <div class="row"><button id="reconnect">${st.demo ? "Connect a real server" : "Connect a different server"}</button><button class="ghost danger" id="disconnect">Disconnect</button></div>
     </div>
-    <div class="card stack"><h3>Libraries</h3><p class="small muted" style="margin:0">Pick which Plex libraries ${esc(APP())} shows.</p><div id="lib-picker"></div></div>
+    <div class="card stack"><h3>Libraries</h3><p class="small muted" style="margin:0">Pick which Plex libraries ${esc(APP())} shows.</p><div id="lib-picker"></div>
+      ${st.connected ? `<div class="row" style="gap:12px;flex-wrap:wrap;align-items:center"><button type="button" id="lib-refresh">Refresh libraries</button>
+        <span class="small muted">${esc(APP())} keeps up with Plex on its own. Use this if something you just changed in Plex (like marking a movie unwatched) isn't showing yet.</span></div>` : ""}</div>
     <div class="card stack"><h3>List services</h3>
       ${keyField("s-tmdb", "tmdb", 'TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a>', settings.tmdb_key, "Not set")}
       ${keyField("s-trakt", "trakt", 'Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a> (any name; redirect URI <code>urn:ietf:wg:oauth:2.0:oob</code>)', settings.trakt_client_id, "Not set")}
@@ -1587,6 +1601,15 @@ async function viewSettings() {
       ${runs.length ? `<table class="runs">${runs.map((r) => `<tr><td class="muted" style="white-space:nowrap">${ago(r.started)}</td><td>${esc(r.name)}</td>
         <td class="status-line ${r.status}">${esc(r.message)}</td></tr>`).join("")}</table>` : '<p class="muted">Nothing built yet.</p>'}
     </div>
+    <div class="card stack"><h3>Backup &amp; restore</h3>
+      <p class="small muted" style="margin:0">Save all your collections (and settings) to one file. Restore it here or on a new server: libraries are matched by name.</p>
+      <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
+        <button type="button" id="bk-download" class="primary">Download backup</button>
+        <label class="btn">Restore from file…<input type="file" id="bk-file" accept=".json,application/json" hidden></label>
+        <label class="check" style="margin:0"><input type="checkbox" id="bk-keys"> Include API keys &amp; sign-ins</label>
+      </div>
+      <p class="small muted" style="margin:0">Without that box the file has no passwords or keys, so it's safe to share. The Plex sign-in is never included.</p>
+    </div>
     <div class="card row"><div style="flex:1;min-width:200px"><h3 style="margin:0">Import from Kometa</h3><p class="small muted" style="margin:2px 0 0">Bring over collections from your Kometa or Plex Meta Manager files.</p></div><a class="btn" href="#/import">Open import</a></div>
     <p class="small muted">${esc(APP())} ${esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
   wireKeyTests(app);
@@ -1596,6 +1619,40 @@ async function viewSettings() {
     await api("POST", "/api/settings", { tmdb_key: $("#s-tmdb").value, trakt_client_id: $("#s-trakt").value,
       trakt_client_secret: $("#s-trakt-secret").value, mdblist_key: $("#s-mdb").value });
     await refreshStatus(); toast("Saved"); viewSettings();
+  };
+  if ($("#lib-refresh")) $("#lib-refresh").onclick = async (e) => {
+    const b = e.target; b.disabled = true; b.innerHTML = '<span class="spinner"></span> Reading your libraries…';
+    try { const r = await api("POST", "/api/libraries/refresh"); S.options = {};
+      toast("Up to date: " + r.map((l) => `${l.title} ${l.items.toLocaleString()}`).join(" · ")); }
+    catch (err) { toast(err.message, true); }
+    b.disabled = false; b.textContent = "Refresh libraries";
+  };
+  $("#bk-download").onclick = () => {
+    const a = document.createElement("a");
+    a.href = `/api/backup?keys=${$("#bk-keys").checked}`;
+    document.body.appendChild(a); a.click(); a.remove();
+  };
+  $("#bk-file").onchange = async (e) => {
+    const file = e.target.files[0]; e.target.value = "";
+    if (!file) return;
+    let data;
+    try { data = JSON.parse(await file.text()); } catch (err) { toast("That file isn't valid JSON.", true); return; }
+    if (!data || data.kind !== "shelfwise-backup") { toast("That isn't a Shelfwise backup file.", true); return; }
+    const n = (data.collections || []).length, mine = S.collections.length;
+    const when = data.exported_at ? new Date(data.exported_at).toLocaleString() : "an unknown date";
+    const ok = await confirmBox(`Restore ${n} collection${n === 1 ? "" : "s"}?`,
+      `From a backup made ${esc(when)}. They arrive as drafts, so nothing changes in Plex until you preview and build them.`, "Restore",
+      `${mine ? `<label class="check"><input type="checkbox" name="replace"> Replace my current ${mine} collection${mine === 1 ? "" : "s"} instead of adding to them <span class="muted">(Plex collections are left alone)</span></label>` : ""}
+       <label class="check"><input type="checkbox" name="settings" checked> Also restore settings${data.includes_keys ? " (including API keys and sign-ins)" : ""}</label>`);
+    if (!ok) return;
+    try {
+      const r = await api("POST", "/api/restore", { data, mode: ok.checks.replace ? "replace" : "merge", settings: !!ok.checks.settings });
+      await refreshStatus();
+      const skipped = r.skipped.length ? `<p class="small muted">Skipped ${r.skipped.length}:</p><ul class="small muted">${r.skipped.slice(0, 12).map((x) => `<li>${esc(x.name)}: ${esc(x.reason)}</li>`).join("")}${r.skipped.length > 12 ? `<li>…and ${r.skipped.length - 12} more</li>` : ""}</ul>` : "";
+      modal(`<h2>Restored ${r.added} collection${r.added === 1 ? "" : "s"}</h2>
+        <p class="muted">They're drafts: open Collections and use <b>Build drafts</b> when you're ready.${r.settings.length ? ` Also restored: ${esc(r.settings.join(", "))}.` : ""}</p>${skipped}
+        <div class="row end" style="margin-top:16px"><button type="button" onclick="closeModal()">Stay here</button><a class="btn primary" href="#/" onclick="closeModal()">Go to collections</a></div>`);
+    } catch (err) { toast(err.message, true); }
   };
   if ($("#trakt-in")) $("#trakt-in").onclick = async () => {
     await api("POST", "/api/settings", { trakt_client_id: $("#s-trakt").value, trakt_client_secret: $("#s-trakt-secret").value });
