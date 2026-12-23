@@ -401,3 +401,10 @@ input[type=text], input[type=number], input[type=password], input[type=url], inp
 .trakt-signin { gap: 12px; align-items: center; flex-wrap: wrap; }
 .device-code { font: 700 34px/1.2 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .18em; text-align: center;
   padding: 18px 10px; margin: 10px 0 14px; border-radius: 14px; background: rgba(255,255,255,.06); user-select: all; }
+
+/* backups in appdata */
+.bk-folder { border-top: 1px solid rgba(255,255,255,.08); padding-top: 14px; margin-top: 4px; }
+.bk-folder h4 { margin: 0 0 4px; font-size: .95rem; }
+.bk-list { margin-top: 12px; }
+.bk-acts { text-align: right; white-space: nowrap; }
+.bk-acts > * { margin-left: 6px; }

@@ -1542,6 +1542,68 @@ function renderImport(res) {
 // ---------------------------------------------------------------------------
 // settings
 // ---------------------------------------------------------------------------
+async function restoreFlow(data, run) {
+  const n = (data.collections || []).length, mine = S.collections.length;
+  const when = data.exported_at ? new Date(data.exported_at).toLocaleString() : "an unknown date";
+  const ok = await confirmBox(`Restore ${n} collection${n === 1 ? "" : "s"}?`,
+    `From a backup made ${esc(when)}. They arrive as drafts, so nothing changes in Plex until you preview and build them.`, "Restore",
+    `${mine ? `<label class="check"><input type="checkbox" name="replace"> Replace my current ${mine} collection${mine === 1 ? "" : "s"} instead of adding to them <span class="muted">(Plex collections are left alone)</span></label>` : ""}
+     <label class="check"><input type="checkbox" name="settings" checked> Also restore settings${data.includes_keys ? " (including API keys and sign-ins)" : ""}</label>`);
+  if (!ok) return;
+  try {
+    const r = await run(ok.checks.replace ? "replace" : "merge", !!ok.checks.settings);
+    await refreshStatus();
+    const skipped = r.skipped.length ? `<p class="small muted">Skipped ${r.skipped.length}:</p><ul class="small muted">${r.skipped.slice(0, 12).map((x) => `<li>${esc(x.name)}: ${esc(x.reason)}</li>`).join("")}${r.skipped.length > 12 ? `<li>…and ${r.skipped.length - 12} more</li>` : ""}</ul>` : "";
+    modal(`<h2>Restored ${r.added} collection${r.added === 1 ? "" : "s"}</h2>
+      <p class="muted">They're drafts: open Collections and use <b>Build drafts</b> when you're ready.${r.settings.length ? ` Also restored: ${esc(r.settings.join(", "))}.` : ""}</p>${skipped}
+      <div class="row end" style="margin-top:16px"><button type="button" onclick="closeModal()">Stay here</button><a class="btn primary" href="#/" onclick="closeModal()">Go to collections</a></div>`);
+  } catch (err) { toast(err.message, true); }
+}
+
+async function backupFolder(box) {
+  let info;
+  try { info = await api("GET", "/api/backups"); } catch (e) { box.innerHTML = `<p class="small danger">${esc(e.message)}</p>`; return; }
+  const size = (b) => (b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+  const a = info.auto;
+  box.innerHTML = `<h4>Backups in your appdata folder</h4>
+    <p class="small muted" style="margin:0 0 10px">Saved to <code>${esc(info.folder.replace(/^\/config/, "appdata/" + APP().toLowerCase()))}</code>, with your keys included (the folder is as private as ${esc(APP())}'s own database).</p>
+    <div class="row" style="gap:10px;flex-wrap:wrap;align-items:end">
+      <button type="button" id="bk-save">Save backup now</button>
+      <label class="field" style="margin:0"><span>Automatic backups</span><select id="bk-auto">
+        ${[["off", "Off"], ["daily", "Every day"], ["weekly", "Every week"]].map(([k, l]) => `<option value="${k}" ${a.schedule === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+      <label class="field" style="margin:0;width:120px"><span>Keep the last</span><input type="number" id="bk-keep" min="1" max="100" value="${a.keep}"></label>
+      ${a.last ? `<span class="small muted" style="padding-bottom:10px">Last automatic backup ${ago(a.last)}</span>` : ""}
+    </div>
+    ${info.files.length ? `<table class="runs bk-list">${info.files.map((f) => `<tr data-name="${esc(f.name)}">
+      <td>${esc(new Date(f.modified * 1000).toLocaleString())}${f.auto ? ' <span class="badge">auto</span>' : ""}</td>
+      <td class="muted">${size(f.size)}</td>
+      <td class="bk-acts"><button type="button" class="ghost small" data-bk="restore">Restore</button><a class="btn ghost small" href="/api/backups/${encodeURIComponent(f.name)}">Download</a><button type="button" class="ghost small danger" data-bk="del">Delete</button></td></tr>`).join("")}</table>`
+      : '<p class="small muted">No saved backups yet.</p>'}`;
+  $("#bk-save", box).onclick = async (e) => {
+    e.target.disabled = true;
+    try { const r = await api("POST", "/api/backups"); toast(`Saved ${r.name} (${r.collections} collections)`); }
+    catch (err) { toast(err.message, true); }
+    backupFolder(box);
+  };
+  const saveAuto = async () => {
+    try { await api("POST", "/api/backups/auto", { schedule: $("#bk-auto", box).value, keep: $("#bk-keep", box).value }); toast("Saved"); }
+    catch (err) { toast(err.message, true); }
+  };
+  $("#bk-auto", box).onchange = saveAuto;
+  $("#bk-keep", box).onchange = saveAuto;
+  $$("[data-bk]", box).forEach((b) => (b.onclick = async () => {
+    const name = b.closest("tr").dataset.name;
+    if (b.dataset.bk === "del") {
+      const ok = await confirmBox("Delete this backup?", esc(name), "Delete");
+      if (!ok) return;
+      await api("DELETE", `/api/backups/${encodeURIComponent(name)}`); backupFolder(box); return;
+    }
+    let data;
+    try { data = await api("GET", `/api/backups/${encodeURIComponent(name)}`); } catch (err) { toast(err.message, true); return; }
+    restoreFlow(data, (mode, settings) => api("POST", `/api/backups/${encodeURIComponent(name)}/restore`, { mode, settings }));
+  }));
+}
+
 async function traktSignIn() {
   let info;
   try { info = await api("POST", "/api/trakt/auth/start"); } catch (e) { toast(e.message, true); return; }
@@ -1609,6 +1671,7 @@ async function viewSettings() {
         <label class="check" style="margin:0"><input type="checkbox" id="bk-keys"> Include API keys &amp; sign-ins</label>
       </div>
       <p class="small muted" style="margin:0">Without that box the file has no passwords or keys, so it's safe to share. The Plex sign-in is never included.</p>
+      <div class="bk-folder" id="bk-folder"><span class="spinner small-spin"></span></div>
     </div>
     <div class="card row"><div style="flex:1;min-width:200px"><h3 style="margin:0">Import from Kometa</h3><p class="small muted" style="margin:2px 0 0">Bring over collections from your Kometa or Plex Meta Manager files.</p></div><a class="btn" href="#/import">Open import</a></div>
     <p class="small muted">${esc(APP())} ${esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
@@ -1638,22 +1701,9 @@ async function viewSettings() {
     let data;
     try { data = JSON.parse(await file.text()); } catch (err) { toast("That file isn't valid JSON.", true); return; }
     if (!data || data.kind !== "shelfwise-backup") { toast("That isn't a Shelfwise backup file.", true); return; }
-    const n = (data.collections || []).length, mine = S.collections.length;
-    const when = data.exported_at ? new Date(data.exported_at).toLocaleString() : "an unknown date";
-    const ok = await confirmBox(`Restore ${n} collection${n === 1 ? "" : "s"}?`,
-      `From a backup made ${esc(when)}. They arrive as drafts, so nothing changes in Plex until you preview and build them.`, "Restore",
-      `${mine ? `<label class="check"><input type="checkbox" name="replace"> Replace my current ${mine} collection${mine === 1 ? "" : "s"} instead of adding to them <span class="muted">(Plex collections are left alone)</span></label>` : ""}
-       <label class="check"><input type="checkbox" name="settings" checked> Also restore settings${data.includes_keys ? " (including API keys and sign-ins)" : ""}</label>`);
-    if (!ok) return;
-    try {
-      const r = await api("POST", "/api/restore", { data, mode: ok.checks.replace ? "replace" : "merge", settings: !!ok.checks.settings });
-      await refreshStatus();
-      const skipped = r.skipped.length ? `<p class="small muted">Skipped ${r.skipped.length}:</p><ul class="small muted">${r.skipped.slice(0, 12).map((x) => `<li>${esc(x.name)}: ${esc(x.reason)}</li>`).join("")}${r.skipped.length > 12 ? `<li>…and ${r.skipped.length - 12} more</li>` : ""}</ul>` : "";
-      modal(`<h2>Restored ${r.added} collection${r.added === 1 ? "" : "s"}</h2>
-        <p class="muted">They're drafts: open Collections and use <b>Build drafts</b> when you're ready.${r.settings.length ? ` Also restored: ${esc(r.settings.join(", "))}.` : ""}</p>${skipped}
-        <div class="row end" style="margin-top:16px"><button type="button" onclick="closeModal()">Stay here</button><a class="btn primary" href="#/" onclick="closeModal()">Go to collections</a></div>`);
-    } catch (err) { toast(err.message, true); }
+    restoreFlow(data, (mode, settings) => api("POST", "/api/restore", { data, mode, settings }));
   };
+  backupFolder($("#bk-folder"));
   if ($("#trakt-in")) $("#trakt-in").onclick = async () => {
     await api("POST", "/api/settings", { trakt_client_id: $("#s-trakt").value, trakt_client_secret: $("#s-trakt-secret").value });
     traktSignIn();

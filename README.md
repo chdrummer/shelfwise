@@ -14,7 +14,7 @@
 - **Radarr & Sonarr.** Titles on a TMDB, Trakt, MDBList, IMDb or Letterboxd source that you don't own can be sent to Radarr (movies) or Sonarr (shows): per collection on each build, with a cap per build, or with one button from the preview. Titles already there are skipped, and everything added gets a tag so it's easy to find.
 - **Seasonal collections.** Show a collection only part of the year (Halloween in October, Christmas in December, or any dates, even across New Year). In season it's built and pinned to Home; outside it's hidden from Home, removed until next year, or left alone. A Seasonal starter pack and Kometa's `schedule: range(...)` / `delete_not_scheduled` / `default: seasonal` carry over.
 - **Arrange.** Drag collections into the order you want (arrows on phones). Shelfwise sets the sort titles in Plex for you.
-- **Backup & restore.** Download every collection (and optionally your settings and keys) as one file, and restore it on the same or a new server. Libraries are matched by name.
+- **Backup & restore.** Download every collection (and optionally your settings and keys) as one file, or save backups to `appdata/shelfwise/backups`, by hand or automatically every day or week (keeping the last 10, or as many as you like). Restore on the same or a new server; libraries are matched by name.
 - **Keeps itself up to date.** Each collection rebuilds every 6 hours, daily, weekly or only when you click Build.
 - **Unraid-first.** One container, one port, one appdata folder, PUID/PGID 99/100 by default.
 

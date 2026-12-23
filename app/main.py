@@ -319,6 +319,55 @@ def post_restore(body: dict = Body(...)):
         raise HTTPException(400, str(e))
 
 
+@app.get("/api/backups")
+def list_backups():
+    from . import backup
+    return {"files": backup.list_folder(), "auto": backup.auto_settings(), "folder": str(backup.folder())}
+
+
+@app.post("/api/backups")
+def save_backup():
+    from . import backup
+    return backup.save_to_folder(backend(required=False))
+
+
+@app.post("/api/backups/auto")
+def set_auto_backup(body: dict = Body(...)):
+    from . import backup
+    return backup.set_auto(body)
+
+
+@app.get("/api/backups/{name}")
+def download_saved_backup(name: str):
+    from . import backup
+    try:
+        path = backup.folder_file(name)
+    except backup.BackupError as e:
+        raise HTTPException(404, str(e))
+    return FileResponse(path, media_type="application/json", filename=name)
+
+
+@app.post("/api/backups/{name}/restore")
+def restore_saved_backup(name: str, body: dict = Body(default={})):
+    from . import backup
+    try:
+        data = backup.read_folder_file(name)
+        return backup.restore(data, backend(required=False), mode=body.get("mode", "merge"),
+                              with_settings=bool(body.get("settings", True)))
+    except backup.BackupError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.delete("/api/backups/{name}")
+def delete_saved_backup(name: str):
+    from . import backup
+    try:
+        backup.folder_file(name).unlink()
+    except backup.BackupError as e:
+        raise HTTPException(404, str(e))
+    return {"ok": True}
+
+
 # ---------------------------------------------------------------------------
 # Trakt sign-in
 # ---------------------------------------------------------------------------
@@ -889,6 +938,13 @@ def scheduled_tick():
     def done(cid, res):
         log.info("Scheduled build of #%s: %s", cid, res.get("message"))
     rules.run_many(list(rules.due_collections()), b, on_done=done)
+    from . import backup
+    if backup.auto_due():
+        try:
+            res = backup.save_to_folder(b, auto=True)
+            log.info("Automatic backup saved: %s", res["name"])
+        except Exception as e:
+            log.warning("Automatic backup failed: %s", e)
 
 
 def startup():

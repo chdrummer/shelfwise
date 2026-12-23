@@ -64,3 +64,35 @@ def test_restore_rejects_other_files(client):
 def test_refresh_libraries(client):
     r = client.post("/api/libraries/refresh")
     assert r.status_code == 200 and all(l["items"] > 0 for l in r.json())
+
+
+def test_backups_in_appdata(client, monkeypatch):
+    from app import backup, config
+    client.post("/api/collections", json={"rule": _rule("Horror")})
+    db.set_setting("tmdb_key", "k")
+    r = client.post("/api/backups").json()
+    assert r["collections"] == 1
+    path = config.CONFIG_DIR / "backups" / r["name"]
+    assert path.exists() and '"tmdb_key": "k"' in path.read_text()  # keys kept in the private folder
+
+    info = client.get("/api/backups").json()
+    assert info["files"][0]["name"] == r["name"] and info["auto"]["schedule"] == "off"
+    assert client.get(f"/api/backups/{r['name']}").json()["kind"] == "shelfwise-backup"
+    assert client.get("/api/backups/..%2Fshelfwise.db").status_code == 404
+
+    res = client.post(f"/api/backups/{r['name']}/restore", json={"mode": "replace"}).json()
+    assert res["added"] == 1
+
+    # automatic backups: due when switched on, older ones pruned past "keep"
+    client.post("/api/backups/auto", json={"schedule": "daily", "keep": 2})
+    assert backup.auto_due()
+    names = []
+    for i in range(4):
+        monkeypatch.setattr(backup.time, "strftime", lambda f, i=i: f.replace("%Y-%m-%d-%H%M%S", f"2026-01-0{i + 1}-000000"))
+        names.append(backup.save_to_folder(None, auto=True)["name"])
+    autos = sorted(f["name"] for f in client.get("/api/backups").json()["files"] if f["auto"])
+    assert autos == sorted(names[-2:])
+    assert not backup.auto_due()
+
+    assert client.delete(f"/api/backups/{r['name']}").json()["ok"]
+    assert all(f["name"] != r["name"] for f in client.get("/api/backups").json()["files"])

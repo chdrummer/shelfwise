@@ -162,3 +162,85 @@ def restore(data: dict, backend: Optional[Backend], mode: str = "merge", with_se
 
 def filename() -> str:
     return time.strftime("shelfwise-backup-%Y-%m-%d.json")
+
+
+# ---- backups saved in the appdata folder ----------------------------------------------
+
+import json  # noqa: E402
+import os  # noqa: E402
+
+AUTO_DEFAULTS = {"schedule": "off", "keep": 10}
+AUTO_SCHEDULES = {"off": None, "daily": 86400, "weekly": 7 * 86400}
+_FILE = re.compile(r"^shelfwise-backup-[\w.-]+\.json$")
+
+
+def folder():
+    d = config.CONFIG_DIR / "backups"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def auto_settings() -> dict:
+    cur = {**AUTO_DEFAULTS, **(db.get_setting("auto_backup") or {})}
+    cur.setdefault("last", None)
+    cur["keep"] = max(1, min(int(cur.get("keep") or 10), 100))
+    if cur["schedule"] not in AUTO_SCHEDULES:
+        cur["schedule"] = "off"
+    return cur
+
+
+def set_auto(values: dict) -> dict:
+    cur = auto_settings()
+    if values.get("schedule") in AUTO_SCHEDULES:
+        cur["schedule"] = values["schedule"]
+    if str(values.get("keep", "")).isdigit():
+        cur["keep"] = max(1, min(int(values["keep"]), 100))
+    db.set_setting("auto_backup", {**{k: cur[k] for k in AUTO_DEFAULTS}, "last": cur.get("last")})
+    return auto_settings()
+
+
+def save_to_folder(backend: Optional[Backend], auto: bool = False) -> dict:
+    """Write a backup (keys included: the folder is as private as the database) and prune old ones."""
+    data = export(backend, include_secrets=True)
+    name = time.strftime("shelfwise-backup-%Y-%m-%d-%H%M%S") + ("-auto" if auto else "") + ".json"
+    path = folder() / name
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=1))
+    os.replace(tmp, path)
+    if auto:
+        cur = auto_settings()
+        db.set_setting("auto_backup", {**{k: cur[k] for k in AUTO_DEFAULTS}, "last": time.time()})
+        autos = sorted((f for f in folder().glob("shelfwise-backup-*-auto.json")), key=lambda f: f.name, reverse=True)
+        for old in autos[cur["keep"]:]:
+            old.unlink(missing_ok=True)
+    return {"name": name, "size": path.stat().st_size, "collections": len(data["collections"])}
+
+
+def list_folder() -> list[dict]:
+    out = []
+    for f in sorted(folder().glob("shelfwise-backup-*.json"), key=lambda f: f.stat().st_mtime, reverse=True):
+        st = f.stat()
+        out.append({"name": f.name, "size": st.st_size, "modified": st.st_mtime, "auto": f.name.endswith("-auto.json")})
+    return out
+
+
+def folder_file(name: str):
+    if not _FILE.match(name or "") or "/" in name or ".." in name:
+        raise BackupError("Unknown backup file.")
+    path = folder() / name
+    if not path.exists():
+        raise BackupError("That backup file is gone.")
+    return path
+
+
+def read_folder_file(name: str) -> dict:
+    try:
+        return json.loads(folder_file(name).read_text())
+    except ValueError:
+        raise BackupError("That backup file is damaged.")
+
+
+def auto_due() -> bool:
+    cur = auto_settings()
+    every = AUTO_SCHEDULES.get(cur["schedule"])
+    return bool(every) and time.time() - float(cur.get("last") or 0) >= every
