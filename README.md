@@ -1,6 +1,10 @@
-# Shelfwise
+<p align="center">
+  <img src="docs/logo.svg" alt="Shelfwise logo" width="112" height="112">
+</p>
 
-The easy way to build and manage Plex collections. No YAML required.
+<h1 align="center">Shelfwise</h1>
+
+<p align="center">The easy way to build and manage Plex collections. No YAML required.</p>
 
 - **Sign in with Plex.** Shelfwise finds your server and libraries on its own.
 - **Starter packs.** Decades, genres, studios, content ratings, "Recently Added", "Unwatched Gems", trending lists and more, built from what's actually in your library. Tick the ones you want and you're done.
