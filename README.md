@@ -47,17 +47,25 @@ You can combine several sources in one collection (they're merged), then narrow 
 
 ## Install on Unraid
 
-Until it's in Community Applications:
+Shelfwise isn't in Community Applications yet, so add its template once by hand:
 
-1. Put this repo on GitHub. The included GitHub Action builds `ghcr.io/<you>/shelfwise` for amd64 and arm64 on every push to `main`.
-2. In `unraid/shelfwise.xml`, replace `chdrummer` with your GitHub username.
-3. On the Unraid server, copy the template to `/boot/config/plugins/dockerMan/templates-user/my-shelfwise.xml`.
-4. **Docker → Add Container → Template → Shelfwise → Apply.**
-5. Open the Web UI (port 8765) and click **Sign in with Plex**.
+1. Open a terminal on your Unraid server (the **>_** icon at the top right of the web UI) and run:
 
-To submit it to Community Applications later, follow the CA template repository guidelines. The template is already in the right format.
+   ```bash
+   wget -O /boot/config/plugins/dockerMan/templates-user/my-Shelfwise.xml \
+     https://raw.githubusercontent.com/chdrummer/shelfwise/main/unraid/shelfwise.xml
+   ```
+
+2. Go to **Docker → Add Container**, pick **Shelfwise** from the **Template** list, check the settings (the defaults are fine for most people) and click **Apply**.
+3. Open the Web UI (port **8765**) and click **Sign in with Plex**.
+
+**Updating:** on the **Docker** tab, click **Check for Updates**, then **apply update** next to Shelfwise. Your collections and settings live in `appdata/shelfwise` and are kept.
+
+The image is `ghcr.io/chdrummer/shelfwise:latest` (amd64 and arm64), rebuilt on every change to `main`.
 
 ## Install with Docker / Compose
+
+Change the volume path and time zone to suit your system, then run `docker compose up -d` and open `http://<server>:8765`.
 
 ```yaml
 services:
