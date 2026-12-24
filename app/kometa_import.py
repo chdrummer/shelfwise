@@ -586,6 +586,7 @@ def parse_files(files: list[dict]) -> dict:
         docs.append((f.get("name", "file"), data))
 
     collections, packs, libraries, file_refs = [], [], [], []
+    franchise = None
     for fname, data in docs:
         # Kometa templates belong to their own file; files often reuse names like "plex".
         local = {**templates, **(data.get("templates") or {})}
@@ -595,10 +596,18 @@ def parse_files(files: list[dict]) -> dict:
             collections.append(c)
         for name, dyn in (data.get("dynamic_collections") or {}).items():
             kind = (dyn or {}).get("type", "?") if isinstance(dyn, dict) else "?"
-            note = f"Dynamic collections ('{kind}') aren't supported yet."
             if kind == "tmdb_collection":
-                note += (" Plex can make franchise collections itself: in the library's advanced settings, "
-                         "set a minimum automatic collection size.")
+                def _first(v):
+                    v = v[0] if isinstance(v, list) and v else v
+                    return str(v).strip() if isinstance(v, (str, int)) else ""
+                tmpl = data.get("default_template") or {}
+                mins = dyn.get("minimum_items") or (dyn.get("template_variables") or {}).get("minimum_items") \
+                    or tmpl.get("minimum_items") or 2
+                franchise = {"name": str(name), "min_items": int(mins) if str(mins).isdigit() else 2,
+                             "remove_prefix": _first(dyn.get("remove_prefix")),
+                             "remove_suffix": _first(dyn.get("remove_suffix"))}
+                continue
+            note = f"Dynamic collections ('{kind}') aren't supported yet."
             collections.append({"name": f"{name} (dynamic)", "status": "unsupported", "notes": [note],
                                 "rule": {"name": str(name), "sources": [], "draft": True}, "file": fname})
         # config.yml
@@ -622,5 +631,5 @@ def parse_files(files: list[dict]) -> dict:
                     file_refs.append({"library": str(lib_name),
                                       "file": str(e.get("url") or e.get("git") or e.get("repo"))})
     summary = {s: sum(1 for c in collections if c["status"] == s) for s in ("ready", "partial", "unsupported")}
-    return {"collections": collections, "packs": packs, "libraries": libraries,
+    return {"collections": collections, "packs": packs, "libraries": libraries, "franchise": franchise,
             "file_refs": file_refs, "errors": errors, "summary": summary}

@@ -183,6 +183,7 @@ async function route() {
     if (path === "/new") return viewNew();
     if (path === "/packs") return viewPacks();
     if (path === "/arrange") return viewArrange();
+    if (path === "/franchises") return viewFranchises();
     if (path === "/import") return viewImport();
     if (path === "/settings") return viewSettings();
     app.innerHTML = `<div class="empty-state"><h2>Page not found</h2><a href="#/">Go home</a></div>`;
@@ -304,6 +305,20 @@ function wireLibTabs(rerender) {
 }
 
 let homeFilter = "all";
+const store = { get(k, d) { try { return localStorage.getItem(k) ?? d; } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, v); } catch (e) { /* private mode */ } } };
+let homeSort = store.get("sw-sort", "order");
+let homeSearch = "";
+const HOME_SORTS = { order: "Your order", name: "Name A–Z", size: "Most titles", built: "Last built", newest: "Newest first", oldest: "Oldest first" };
+function sortCollections(list) {
+  const by = {
+    name: (a, b) => a.rule.name.localeCompare(b.rule.name, undefined, { numeric: true, sensitivity: "base" }),
+    size: (a, b) => (itemCount(b) ?? -1) - (itemCount(a) ?? -1),
+    built: (a, b) => (b.last_run || 0) - (a.last_run || 0),
+    newest: (a, b) => (b.created || 0) - (a.created || 0) || b.id - a.id,
+    oldest: (a, b) => (a.created || 0) - (b.created || 0) || a.id - b.id,
+  }[homeSort];
+  return by ? [...list].sort(by) : list;
+}
 function nameHue(name) { let h = 0; for (const ch of name) h = (h * 31 + ch.charCodeAt(0)) % 360; return h; }
 function itemCount(c) { const m = /(\d+) items/.exec(c.last_message || ""); return m ? Number(m[1]) : null; }
 // ---- seasons (mirrors app/seasons.py)
@@ -333,7 +348,7 @@ async function viewHome() {
   const counts = { all: mine.length, live: 0, draft: 0, warn: 0 };
   mine.forEach((c) => { const k = cardState(c)[0]; if (k in counts) counts[k]++; });
   const keep = { all: () => true, live: (c) => cardState(c)[0] === "live", draft: (c) => cardState(c)[0] === "draft", warn: (c) => cardState(c)[0] === "warn" }[homeFilter] || (() => true);
-  const shown = mine.filter(keep);
+  const shown = sortCollections(mine.filter(keep));
   const sched = S.meta.schedules;
   const lib = S.libs.find((l) => l.key === S.lib);
   const card = (c) => {
@@ -367,16 +382,35 @@ async function viewHome() {
         <a class="btn primary" href="#/new">+ New collection</a>
       </div>
     </section>
-    <div class="wall-filters">
+    <div class="wall-bar"><div class="wall-filters">
       ${S.libs.length > 1 ? S.libs.map((l) => `<button class="pill ${l.key === S.lib ? "on" : ""}" data-lib="${l.key}">${esc(l.title)}</button>`).join("") + '<span class="sep"></span>' : ""}
       ${mine.length ? filterBtn("all", "All") + filterBtn("live", "Live") + (counts.draft ? filterBtn("draft", "Drafts") : "") + (counts.warn ? filterBtn("warn", "Needs attention") : "") : ""}
     </div>
+    ${mine.length > 1 ? `<div class="wall-tools"><label class="wall-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input type="search" id="wall-q" placeholder="Search collections" value="${esc(homeSearch)}" aria-label="Search collections"></label>
+        <label class="wall-sort"><span class="sr-only">Sort by</span><select id="wall-sort" aria-label="Sort collections">${Object.entries(HOME_SORTS).map(([k, l]) => `<option value="${k}" ${homeSort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>` : ""}</div>
     ${!mine.length ? `<div class="card empty-state"><h2>No collections here yet</h2>
         <p class="muted">The quickest start is a starter pack: decades, genres, studios and more, built from what you actually have.</p>
         <div class="row"><a class="btn primary" href="#/packs">Browse starter packs</a><a class="btn" href="#/edit/new">Make my own</a><a class="btn" href="#/import">Import from Kometa</a></div></div>`
       : `<div class="wall">${shown.map(card).join("")}</div>
-        ${!shown.length ? '<p class="muted">Nothing matches this filter.</p>' : ""}`}`;
-  $$("[data-lib]", app).forEach((b) => (b.onclick = () => { setLib(b.dataset.lib); homeFilter = "all"; viewHome(); }));
+        <p class="muted" id="wall-none" ${shown.length ? "hidden" : ""}>Nothing matches${homeSearch ? " your search" : " this filter"}.</p>`}`;
+  const applySearch = () => {
+    const q = homeSearch.trim().toLowerCase();
+    let any = false;
+    $$(".wall-card", app).forEach((el) => {
+      const c = S.collections.find((x) => String(x.id) === el.dataset.id);
+      const hit = !q || (c && c.rule.name.toLowerCase().includes(q));
+      el.hidden = !hit; any = any || hit;
+    });
+    const none = $("#wall-none", app);
+    if (none) { none.hidden = any; none.textContent = q ? "Nothing matches your search." : "Nothing matches this filter."; }
+  };
+  if ($("#wall-q", app)) {
+    $("#wall-q", app).oninput = (e) => { homeSearch = e.target.value; applySearch(); };
+    $("#wall-sort", app).onchange = (e) => { homeSort = e.target.value; store.set("sw-sort", homeSort); viewHome(); };
+    applySearch();
+  }
+  $$("[data-lib]", app).forEach((b) => (b.onclick = () => { setLib(b.dataset.lib); homeFilter = "all"; homeSearch = ""; viewHome(); }));
   $$("[data-filter]", app).forEach((b) => (b.onclick = () => { homeFilter = b.dataset.filter; viewHome(); }));
   if ($("#posters-all")) $("#posters-all").onclick = postersModal;
   if ($("#build-drafts")) $("#build-drafts").onclick = async () => {
@@ -1314,12 +1348,98 @@ function viewNew() {
         <b>Build my own</b>
         <span>Pick exactly what goes in: filters on your library, TMDB, Trakt or MDBList lists, or hand-picked titles.</span>
       </a>
+      ${S.libs.find((l) => l.key === S.lib)?.type === "movie" ? `<a class="start-card" href="#/franchises">
+        <span class="start-icon">${icon('<rect x="2" y="7" width="6" height="13" rx="1.2"/><rect x="9" y="4" width="6" height="16" rx="1.2"/><rect x="16" y="9" width="6" height="11" rx="1.2"/>')}</span>
+        <b>Automatic franchises</b>
+        <span>One collection for every franchise you own a few movies from: Star Wars, Toy Story, John Wick… New ones appear by themselves.</span>
+        <em>Hands-off</em>
+      </a>` : ""}
       <a class="start-card" href="#/import">
         <span class="start-icon">${icon('<path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M4 21h16"/>')}</span>
         <b>Import from Kometa</b>
         <span>Already use Kometa or Plex Meta Manager? Drop in your YAML files and bring your collections over.</span>
       </a>
     </div>`;
+}
+
+// ---------------------------------------------------------------------------
+// automatic franchise collections
+// ---------------------------------------------------------------------------
+async function viewFranchises() {
+  const movieLibs = S.libs.filter((l) => l.type === "movie");
+  if (!movieLibs.length) { app.innerHTML = '<div class="card empty-state"><h2>No movie libraries</h2><p class="muted">Franchise collections are for movie libraries.</p></div>'; return; }
+  const libKey = movieLibs.some((l) => l.key === S.lib) ? S.lib : movieLibs[0].key;
+  let info;
+  try { info = await api("GET", `/api/franchises/${libKey}`); } catch (e) { toast(e.message, true); return; }
+  const st = info.settings;
+  const sel = (id, opts, cur) => `<select id="${id}">${opts.map(([v, l]) => `<option value="${v}" ${String(cur) === String(v) ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+  app.innerHTML = `
+    <div class="page-head"><div><a href="#/new" class="small">← New collection</a><h1>Automatic franchises</h1>
+      <p class="muted" style="margin:0;max-width:720px">${esc(APP())} looks up which TMDB franchise each movie in ${esc(info.library.title)} belongs to, and makes a collection for every franchise you own enough of. ${st.enabled ? "It checks again every week, so new franchises show up by themselves." : ""}</p></div></div>
+    ${movieLibs.length > 1 ? `<div class="wall-filters">${movieLibs.map((l) => `<button class="pill ${l.key === libKey ? "on" : ""}" data-lib="${l.key}">${esc(l.title)}</button>`).join("")}</div>` : ""}
+    ${!info.has_tmdb ? '<div class="card"><p class="danger" style="margin:0">This needs a TMDB API key. Add one in <a href="#/settings">Settings → List services</a> (it\'s free).</p></div>' : ""}
+    <div class="card stack">
+      <h3>Settings</h3>
+      <div class="grid3">
+        <label class="field"><span>Make a collection when you own at least</span>${sel("fr-min", [1, 2, 3, 4, 5].map((n) => [n, `${n} movie${n === 1 ? "" : "s"}`]), st.min_items)}</label>
+        <label class="field"><span>Poster</span>${sel("fr-poster", [["tmdb", "Official TMDB artwork"], ["mosaic", "Mosaic of its posters"], ["title", "Title card"], ["none", "Leave Plex's"]], st.poster)}</label>
+        <label class="field"><span>Order inside each collection</span>${sel("fr-sort", [["release_asc", "Release date, oldest first"], ["release_desc", "Release date, newest first"], ["title", "Title"]], st.sort)}</label>
+        <label class="field"><span>Drop from the start of names</span><input type="text" id="fr-pre" value="${esc(st.remove_prefix)}" placeholder="e.g. The"></label>
+        <label class="field"><span>Drop from the end of names</span><input type="text" id="fr-suf" value="${esc(st.remove_suffix)}" placeholder="e.g. Collection"></label>
+        <label class="field"><span>New collections</span>${sel("fr-build", [["1", "Build right away"], ["0", "Add as drafts to check first"]], st.build ? "1" : "0")}</label>
+      </div>
+      <label class="check"><input type="checkbox" id="fr-on" ${st.enabled ? "checked" : ""}> Keep checking every week and add new franchises automatically</label>
+      <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
+        <button type="button" class="primary" id="fr-find" ${info.has_tmdb ? "" : "disabled"}>Find franchises</button>
+        <span class="small muted">${info.made ? `${info.made} franchise collection${info.made === 1 ? "" : "s"} so far` : ""}${st.last_scan ? `${info.made ? " · " : ""}last checked ${ago(st.last_scan)}` : ""}</span>
+      </div>
+      <p class="small muted" style="margin:0">The first search looks up every movie once (about 5 minutes for 10,000 movies). After that only new movies are looked up, so it's quick.</p>
+    </div>
+    <div id="fr-out"></div>`;
+  $$("[data-lib]", app).forEach((b) => (b.onclick = () => { setLib(b.dataset.lib); viewFranchises(); }));
+  const values = () => ({ min_items: Number($("#fr-min").value), poster: $("#fr-poster").value, sort: $("#fr-sort").value,
+    remove_prefix: $("#fr-pre").value, remove_suffix: $("#fr-suf").value, build: $("#fr-build").value === "1", enabled: $("#fr-on").checked });
+  const save = () => api("POST", `/api/franchises/${libKey}/settings`, values());
+  $$("#fr-min, #fr-poster, #fr-sort, #fr-build, #fr-on", app).forEach((el) => (el.onchange = save));
+  $$("#fr-pre, #fr-suf", app).forEach((el) => (el.onchange = save));
+  const out = $("#fr-out");
+  const showList = (res) => {
+    const rows = res.franchises || [];
+    const fresh = rows.filter((r) => r.state === "new");
+    out.innerHTML = `<div class="card stack"><div class="row" style="align-items:center;gap:12px;flex-wrap:wrap">
+        <h3 style="margin:0">${rows.length} franchise${rows.length === 1 ? "" : "s"} found</h3><span class="spacer"></span>
+        ${fresh.length ? `<button type="button" class="primary" id="fr-make">Make ${fresh.length} collection${fresh.length === 1 ? "" : "s"}</button>` : '<span class="muted small">Nothing new to make.</span>'}</div>
+      <div class="fr-list">${rows.map((r) => `<div class="fr-row ${r.state}"><div><b>${esc(r.display)}</b><small>${r.owned} owned · ${esc(r.titles.join(", "))}${r.owned > r.titles.length ? "…" : ""}</small></div>
+        ${r.state === "made" ? `<a class="badge" href="#/edit/${r.collection_id}">Made</a>` : r.state === "excluded" ? `<button type="button" class="ghost small" data-inc="${esc(r.id)}">Removed by you · bring back</button>` : '<span class="badge new">New</span>'}</div>`).join("")}</div></div>`;
+    if ($("#fr-make")) $("#fr-make").onclick = async () => { await save(); run(true); };
+    $$("[data-inc]", out).forEach((b) => (b.onclick = async () => { await api("POST", `/api/franchises/${libKey}/include/${b.dataset.inc}`); run(false); }));
+  };
+  const run = async (doApply) => {
+    let j;
+    try { j = await api("POST", `/api/franchises/${libKey}/scan`, { apply: doApply }); } catch (e) { toast(e.message, true); return; }
+    $("#fr-find").disabled = true;
+    while (true) {
+      out.innerHTML = `<div class="card"><p style="margin:0"><span class="spinner"></span> ${doApply ? "Making collections" : "Looking up your movies on TMDB"}${j.total ? `: ${j.done.toLocaleString()} of ${j.total.toLocaleString()}` : "…"}</p>
+        ${j.total ? `<div class="progress"><i style="width:${Math.round((100 * j.done) / j.total)}%"></i></div>` : ""}</div>`;
+      if (!j.running) break;
+      await new Promise((r) => setTimeout(r, 1200));
+      if (!location.hash.startsWith("#/franchises")) return;
+      j = await api("GET", "/api/franchises/job");
+    }
+    $("#fr-find").disabled = false;
+    if (j.error) { out.innerHTML = `<div class="card"><p class="danger" style="margin:0">${esc(j.error)}</p></div>`; return; }
+    if (j.mode === "apply") {
+      const r = j.result;
+      toast(r.added ? `Made ${r.added} franchise collection${r.added === 1 ? "" : "s"}` : "Nothing new to make");
+      if (r.skipped && r.skipped.length) toast(`Skipped ${r.skipped.length} that share a name with a collection you already have`);
+      run(false);
+      return;
+    }
+    showList(j.result);
+  };
+  $("#fr-find").onclick = async () => { await save(); run(false); };
+  const j = await api("GET", "/api/franchises/job");
+  if (j.running && j.lib === libKey) run(j.mode === "apply");
 }
 
 // ---------------------------------------------------------------------------
@@ -1519,11 +1639,21 @@ function renderImport(res) {
       ${res.packs.map((p) => `<div class="row small" style="padding:4px 0"><code>default: ${esc(p.default)}</code> in ${esc(p.library)} →
         ${p.pack && p.library_key ? `<span class="badge good">${p.count ?? 0} collections from the “${esc(p.pack)}” pack</span>` : p.pack ? '<span class="badge warn">no Plex library with that name</span>' : '<span class="badge bad">not supported yet</span>'}</div>`).join("")}
       ${res.pack_rules.length ? `<label class="check" style="margin-top:10px"><input type="checkbox" id="imp-packs" checked> Include these ${res.pack_rules.length} collections</label>` : ""}</div>` : ""}
+    ${res.franchise ? `<div class="card row" style="gap:14px;flex-wrap:wrap;align-items:center"><div style="flex:1;min-width:240px"><h3 style="margin:0">Franchise collections</h3>
+      <p class="small muted" style="margin:2px 0 0">Your “${esc(res.franchise.name)}” dynamic collections (at least ${res.franchise.min_items} movies${res.franchise.remove_suffix ? `, without “${esc(res.franchise.remove_suffix)}”` : ""}${res.franchise.remove_prefix ? ` or “${esc(res.franchise.remove_prefix)}”` : ""}) become ${esc(APP())}'s Automatic franchises.</p></div>
+      <button type="button" id="imp-fr">Set up automatic franchises</button></div>` : ""}
     ${res.file_refs.length ? `<div class="card"><h3>Files your config points to</h3><p class="small muted">Add these files above to import their collections too:</p>
       <ul class="small">${res.file_refs.map((f) => `<li>${esc(f.file)} <span class="muted">(${esc(f.library)})</span></li>`).join("")}</ul></div>` : ""}
     <div class="bottom-bar"><span class="muted small">Imported collections arrive as drafts. Nothing is built until you preview and build each one.</span><span class="spacer"></span>
       <button class="primary" id="do-import">Import selected</button></div>`;
   const ruleFor = (c) => ({ ...c.rule, library: $("#imp-lib")?.value || guessLib(), draft: true });
+  if ($("#imp-fr")) $("#imp-fr").onclick = async () => {
+    const movie = libs.find((l) => l.key === ($("#imp-lib")?.value || guessLib()) && l.type === "movie") || S.libs.find((l) => l.type === "movie");
+    if (!movie) { toast("No movie library to use", true); return; }
+    const f = res.franchise;
+    await api("POST", `/api/franchises/${movie.key}/settings`, { min_items: f.min_items, remove_prefix: f.remove_prefix, remove_suffix: f.remove_suffix, enabled: true });
+    setLib(movie.key); location.hash = "#/franchises";
+  };
   $$("[data-peek]", out).forEach((b) => (b.onclick = () => peekRule(ruleFor(res.collections[b.dataset.peek]))));
   $("#do-import").onclick = async (e) => {
     const chosen = $$("[data-c]:checked", out).map((c) => ruleFor(res.collections[c.dataset.c]));
@@ -1542,6 +1672,35 @@ function renderImport(res) {
 // ---------------------------------------------------------------------------
 // settings
 // ---------------------------------------------------------------------------
+async function hookSettings(box) {
+  let info;
+  try { info = await api("GET", "/api/webhooks"); } catch (e) { box.innerHTML = `<p class="small danger">${esc(e.message)}</p>`; return; }
+  const url = `${location.origin}${info.path}`;
+  const hist = info.history || [];
+  box.innerHTML = `<p class="small muted" style="margin:0 0 10px">When Radarr or Sonarr imports a movie or show, ${esc(APP())} waits for Plex to add it, then rebuilds only the collections it belongs in. No need to wait for the next scheduled build.</p>
+    <label class="field"><span>Webhook URL</span><div class="row" style="gap:8px"><input type="text" id="hook-url" value="${esc(url)}" readonly style="flex:1;font-family:ui-monospace,Menlo,monospace;font-size:13px"><button type="button" id="hook-copy">Copy</button></div></label>
+    <details class="hook-how"><summary class="small">How to set it up in Radarr and Sonarr</summary>
+      <ol class="small muted">
+        <li>In Radarr (and Sonarr), go to <b>Settings → Connect → +</b> and choose <b>Webhook</b>.</li>
+        <li>Name it ${esc(APP())}. Tick <b>On Import</b> (Radarr calls it On File Import) and <b>On Upgrade</b>. Leave the rest off.</li>
+        <li>Paste the URL above, keep <b>Method: POST</b>, and click <b>Test</b>. It shows up below as “Connected”.</li>
+        <li>Click <b>Save</b>.</li>
+      </ol>
+      <p class="small muted">If Radarr or Sonarr reaches ${esc(APP())} by a different address (for example <code>http://192.168.1.10:8765</code> or the container name), keep the part from <code>/api/webhook/</code> on. Anyone with this URL can ask for rebuilds, so keep it private. <button type="button" class="linkish" id="hook-new">Make a new URL</button></p>
+    </details>
+    ${info.pending.length ? `<p class="small">Waiting for Plex: ${info.pending.map((p) => esc(p.title)).join(", ")}</p>` : ""}
+    ${hist.length ? `<table class="runs" style="margin-top:8px">${hist.slice(0, 8).map((h) => `<tr><td class="muted" style="white-space:nowrap">${ago(h.at)}</td><td>${esc(h.app || "")}</td><td>${esc(h.title)}${h.year ? ` (${h.year})` : ""}</td><td class="muted">${esc(h.result)}</td></tr>`).join("")}</table>`
+      : '<p class="small muted">Nothing received yet.</p>'}`;
+  $("#hook-copy", box).onclick = async () => {
+    try { await navigator.clipboard.writeText(url); toast("Copied"); } catch (e) { $("#hook-url", box).select(); document.execCommand("copy"); toast("Copied"); }
+  };
+  $("#hook-new", box).onclick = async () => {
+    const ok = await confirmBox("Make a new webhook URL?", "The old URL stops working, so paste the new one into Radarr and Sonarr.", "Make new URL");
+    if (!ok) return;
+    await api("POST", "/api/webhooks/token"); hookSettings(box);
+  };
+}
+
 async function restoreFlow(data, run) {
   const n = (data.collections || []).length, mine = S.collections.length;
   const when = data.exported_at ? new Date(data.exported_at).toLocaleString() : "an unknown date";
@@ -1659,6 +1818,9 @@ async function viewSettings() {
       <div class="arr-block" data-svc="radarr"></div>
       <div class="arr-block" data-svc="sonarr"></div>
     </div>
+    <div class="card stack" id="hook-card"><h3>Update when something new arrives</h3>
+      <div id="hook-ui"><span class="spinner small-spin"></span></div>
+    </div>
     <div class="card"><h3>Recent builds</h3>
       ${runs.length ? `<table class="runs">${runs.map((r) => `<tr><td class="muted" style="white-space:nowrap">${ago(r.started)}</td><td>${esc(r.name)}</td>
         <td class="status-line ${r.status}">${esc(r.message)}</td></tr>`).join("")}</table>` : '<p class="muted">Nothing built yet.</p>'}
@@ -1677,6 +1839,7 @@ async function viewSettings() {
     <p class="small muted">${esc(APP())} ${/^\d+\.\d+\.\d+$/.test(st.version || "") ? `<a href="https://github.com/chdrummer/shelfwise/releases/tag/v${esc(st.version)}" target="_blank" rel="noopener">v${esc(st.version)}</a>` : esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
   wireKeyTests(app);
   arrSettings();
+  hookSettings($("#hook-ui"));
   if (st.connected) libraryPicker($("#lib-picker"));
   $("#s-save").onclick = async () => {
     await api("POST", "/api/settings", { tmdb_key: $("#s-tmdb").value, trakt_client_id: $("#s-trakt").value,

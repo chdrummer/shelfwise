@@ -142,5 +142,14 @@ def test_skipped_filter_never_imports_whole_library():
 
 
 def test_dynamic_collections_are_reported():
-    res = parse_files([{"name": "d.yml", "content": "dynamic_collections:\n  TMDb Collections:\n    type: tmdb_collection\n"}])
+    res = parse_files([{"name": "d.yml", "content": "dynamic_collections:\n  Genres:\n    type: genre\n"}])
     assert res["collections"][0]["status"] == "unsupported"
+
+
+def test_tmdb_collection_dynamic_becomes_franchises():
+    content = ("default_template:\n  minimum_items: 3\ndynamic_collections:\n  TMDb Collections:\n"
+               "    type: tmdb_collection\n    remove_suffix: Collection\n    remove_prefix: The\n")
+    res = parse_files([{"name": "c.yml", "content": content}])
+    assert res["collections"] == []
+    assert res["franchise"] == {"name": "TMDb Collections", "min_items": 3, "remove_prefix": "The",
+                                "remove_suffix": "Collection"}

@@ -2,6 +2,13 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
 
+## 0.2.0 (unreleased)
+
+- **Update when something new arrives.** Point Radarr and Sonarr's webhook at Shelfwise (Settings shows the URL and steps). When they import a movie or show, Shelfwise waits for Plex to add it, then rebuilds only the collections it belongs in.
+- **Automatic franchises.** New collection → Automatic franchises makes one collection for every TMDB franchise you own enough movies from (Star Wars, Toy Story, John Wick…), and can keep checking weekly for new ones. Delete one and it stays gone. Kometa's `tmdb_collection` dynamic collections import as this.
+- **Search and sort the Collections page** by name, size, last built, newest or oldest. Your choice is remembered.
+- Lists from TMDB, Trakt and MDBList are reused for 10 minutes, so building many collections in a row makes fewer requests.
+
 ## 0.1.0 (2026-12-24)
 
 The first release, and the first version in Unraid Community Applications.

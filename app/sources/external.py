@@ -5,6 +5,7 @@ Each fetcher returns a list of dicts: {tmdb, imdb, tvdb, title, year}, in list o
 from __future__ import annotations
 
 import re
+import time
 from typing import Optional
 
 import httpx
@@ -470,7 +471,27 @@ def test_service(service: str, key: str) -> str:
     raise SourceError("Unknown service.")
 
 
+_fetch_memo: dict = {}
+FETCH_TTL = 600          # list results are reused for 10 minutes
+FETCH_MEMO_MAX = 500
+
+
 def fetch(source: dict, media: str, settings: dict) -> list[dict]:
+    """A source's titles. Results are kept briefly, so many builds in a row don't refetch the same list."""
+    import json as _json
+    key = _json.dumps([source, media], sort_keys=True, default=str)
+    hit = _fetch_memo.get(key)
+    if hit and time.time() - hit[0] < FETCH_TTL:
+        return [dict(r) for r in hit[1]]
+    rows = _fetch(source, media, settings)
+    if len(_fetch_memo) >= FETCH_MEMO_MAX:
+        for k in sorted(_fetch_memo, key=lambda k: _fetch_memo[k][0])[: FETCH_MEMO_MAX // 5]:
+            _fetch_memo.pop(k, None)
+    _fetch_memo[key] = (time.time(), [dict(r) for r in rows])
+    return rows
+
+
+def _fetch(source: dict, media: str, settings: dict) -> list[dict]:
     t = source.get("type")
     if t == "tmdb":
         return tmdb(source, media, settings.get("tmdb_key", ""))

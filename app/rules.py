@@ -86,6 +86,11 @@ def normalize(rule: dict) -> dict:
                    if p.get(k) not in (None, "")}
     if not r["poster"].get("style"):
         r["poster"]["style"] = "none"
+    auto = r.get("auto")
+    if isinstance(auto, dict) and auto.get("kind") and auto.get("id") is not None:
+        r["auto"] = {"kind": str(auto["kind"]), "id": str(auto["id"])}  # made by an automatic group
+    else:
+        r.pop("auto", None)
     return r
 
 

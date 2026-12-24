@@ -88,7 +88,8 @@ def set_backend(b: Optional[Backend]):
 # ---------------------------------------------------------------------------
 @app.middleware("http")
 async def basic_auth(request: Request, call_next):
-    if config.AUTH_PASSWORD and request.url.path != "/healthz":
+    # The webhook URL carries its own secret, so Radarr/Sonarr don't need the UI password.
+    if config.AUTH_PASSWORD and request.url.path != "/healthz" and not request.url.path.startswith("/api/webhook/"):
         header = request.headers.get("authorization", "")
         ok = False
         if header.lower().startswith("basic "):
@@ -366,6 +367,82 @@ def delete_saved_backup(name: str):
     except backup.BackupError as e:
         raise HTTPException(404, str(e))
     return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
+# Automatic franchise collections
+# ---------------------------------------------------------------------------
+@app.get("/api/franchises/job")
+def franchise_job():
+    from . import franchises
+    return franchises.job()
+
+
+@app.get("/api/franchises/{lib_key}")
+def franchise_info(lib_key: str):
+    from . import franchises
+    b = backend()
+    lib = b.library(lib_key)
+    if lib is None:
+        raise HTTPException(404, "No such library.")
+    made = [c for c in db.list_collections()
+            if str(c["rule"].get("library")) == lib_key and (c["rule"].get("auto") or {}).get("kind") == "franchise"]
+    return {"settings": franchises.settings(lib_key), "library": {"key": lib.key, "title": lib.title, "type": lib.type},
+            "made": len(made), "job": franchises.job(), "has_tmdb": bool(db.get_setting("tmdb_key")) or b.demo}
+
+
+@app.post("/api/franchises/{lib_key}/settings")
+def franchise_settings(lib_key: str, body: dict = Body(...)):
+    from . import franchises
+    return franchises.save_settings(lib_key, body)
+
+
+@app.post("/api/franchises/{lib_key}/scan")
+def franchise_scan(lib_key: str, body: dict = Body(default={})):
+    from . import franchises
+    b = backend()
+    lib = b.library(lib_key)
+    if lib is None or lib.type != "movie":
+        raise HTTPException(400, "Franchise collections are for movie libraries.")
+    if not (db.get_setting("tmdb_key") or b.demo):
+        raise HTTPException(400, "Franchise collections need a TMDB API key (Settings → List services).")
+    return franchises.start_job(b, lib_key, do_apply=bool(body.get("apply", False)))
+
+
+@app.post("/api/franchises/{lib_key}/include/{fid}")
+def franchise_include(lib_key: str, fid: str):
+    from . import franchises
+    franchises.unexclude(lib_key, fid)
+    return franchises.settings(lib_key)
+
+
+# ---------------------------------------------------------------------------
+# Radarr / Sonarr import webhooks
+# ---------------------------------------------------------------------------
+@app.post("/api/webhook/{token}")
+async def webhook(token: str, request: Request):
+    from . import webhooks
+    if not webhooks.check(token):
+        raise HTTPException(404, "Not found")
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(400, "Expected JSON from Radarr or Sonarr.")
+    return webhooks.receive(payload)
+
+
+@app.get("/api/webhooks")
+def webhook_info():
+    from . import webhooks
+    return {"path": f"/api/webhook/{webhooks.token()}", "history": webhooks.history(),
+            "pending": webhooks.pending()}
+
+
+@app.post("/api/webhooks/token")
+def webhook_new_token():
+    from . import webhooks
+    webhooks.new_token()
+    return webhook_info()
 
 
 # ---------------------------------------------------------------------------
@@ -653,6 +730,8 @@ def delete_collection(cid: int, remove_from_plex: bool = False):
         removed = backend().delete_collection(row["rule"]["library"], row["rule"]["name"])
     db.delete_collection(cid)
     poster_service.forget(cid)
+    from . import franchises
+    franchises.forgot(row["rule"])
     return {"ok": True, "removed_from_plex": removed}
 
 
@@ -938,6 +1017,13 @@ def scheduled_tick():
     def done(cid, res):
         log.info("Scheduled build of #%s: %s", cid, res.get("message"))
     rules.run_many(list(rules.due_collections()), b, on_done=done)
+    from . import franchises
+    for lib_key in franchises.due(b):
+        try:
+            res = franchises.apply(b, lib_key)
+            log.info("Franchise check for library %s: %s new", lib_key, res["added"])
+        except Exception as e:
+            log.warning("Franchise check failed: %s", e)
     from . import backup
     if backup.auto_due():
         try:
@@ -961,6 +1047,8 @@ def startup():
         _scheduler.add_job(scheduled_tick, "interval", minutes=15, id="tick", max_instances=1,
                            coalesce=True)
         _scheduler.start()
+        from . import webhooks
+        webhooks.start(lambda: backend(required=False))
         log.info("Shelfwise %s started (config: %s)", config.VERSION, config.CONFIG_DIR)
 
 
