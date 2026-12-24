@@ -47,16 +47,10 @@ You can combine several sources in one collection (they're merged), then narrow 
 
 ## Install on Unraid
 
-Shelfwise isn't in Community Applications yet, so add its template once by hand:
+Shelfwise is in **Community Applications**:
 
-1. Open a terminal on your Unraid server (the **>_** icon at the top right of the web UI) and run:
-
-   ```bash
-   wget -O /boot/config/plugins/dockerMan/templates-user/my-Shelfwise.xml \
-     https://raw.githubusercontent.com/chdrummer/shelfwise/main/unraid/shelfwise.xml
-   ```
-
-2. Go to **Docker → Add Container**, pick **Shelfwise** from the **Template** list, check the settings (the defaults are fine for most people) and click **Apply**.
+1. Open the **Apps** tab on your Unraid server and search for **Shelfwise**.
+2. Click **Install**, check the settings (the defaults are fine for most people) and click **Apply**.
 3. Open the Web UI (port **8765**) and click **Sign in with Plex**.
 
 **Updating:** on the **Docker** tab, click **Check for Updates**, then **apply update** next to Shelfwise. Your collections and settings live in `appdata/shelfwise` and are kept.
