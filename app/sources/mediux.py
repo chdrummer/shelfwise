@@ -21,7 +21,7 @@ from .. import config
 API = "https://api.mediux.io"
 IMG = "https://img.mediux.io"
 TIMEOUT = 20
-FRESH_FOR = 6 * 3600          # reuse an answer this long, then check it with If-None-Match
+FRESH_FOR = 600               # reuse an answer briefly; after that revalidate with If-None-Match (MediUX caching rules)
 MISSING_FOR = 3 * 86400       # a title MediUX doesn't know is asked about again after this
 WORKERS = 4
 
