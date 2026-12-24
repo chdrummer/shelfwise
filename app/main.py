@@ -890,6 +890,14 @@ def poster_upload(body: dict = Body(...)):
         raise HTTPException(400, str(e))
 
 
+@app.post("/api/poster/from-url")
+def poster_from_url(body: dict = Body(...)):
+    try:
+        return {"id": poster_service.save_from_url(body.get("url", ""))}
+    except poster_service.PosterError as e:
+        raise HTTPException(400, str(e))
+
+
 @app.post("/api/posters/apply")
 def posters_apply(body: dict = Body(...)):
     """Give every built collection in a library the same poster style, and upload now."""

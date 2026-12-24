@@ -639,8 +639,11 @@ function posterEditor(box, ruleOrHolder, getRule, { allowUpload = true, allowTex
             ${allowText ? `<label class="field"><span>Text on poster</span><input type="text" data-p="text" value="${esc(p.text || "")}" placeholder="Same as the name"></label>` : ""}
             <label class="field"><span>Small line under it</span><input type="text" data-p="subtitle" value="${esc(p.subtitle || "")}" placeholder="Optional"></label>
           </div>
-          <div class="upload-row ${p.style === "upload" ? "" : "hidden"}"><label class="btn">Choose image…<input type="file" accept="image/*" hidden data-upload></label>
-            <span class="small muted" data-upname>${p.upload_id ? "Image uploaded" : "JPG or PNG, any size"}</span></div>
+          <div class="upload-row stack ${p.style === "upload" ? "" : "hidden"}">
+            <div class="row" style="gap:10px;align-items:center"><label class="btn">Choose image…<input type="file" accept="image/*" hidden data-upload></label>
+              <span class="small muted" data-upname>${p.upload_id ? (p.source_url ? "From a link" : "Image uploaded") : "JPG or PNG, any size"}</span></div>
+            <div class="row" style="gap:8px"><input type="url" data-link placeholder="…or paste a link: TPDb, MediUX or any image" value="${esc(p.source_url || "")}" style="flex:1;min-width:0"><button type="button" data-uselink>Use link</button></div>
+          </div>
           <label class="check small ${["upload", "tmdb"].includes(p.style) ? "" : "hidden"}" data-showtitle><input type="checkbox" ${p.show_title ? "checked" : ""}> Put the title on the image</label>
         </div>
         <p class="small muted none-note ${p.style === "none" ? "" : "hidden"}">Plex keeps whatever poster it has now.</p>
@@ -674,9 +677,22 @@ function posterEditor(box, ruleOrHolder, getRule, { allowUpload = true, allowTex
     const file = up.files[0]; if (!file) return;
     $("[data-upname]", box).textContent = "Uploading…";
     const data = await new Promise((r) => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(file); });
-    try { const r = await api("POST", "/api/poster/upload", { data }); p.upload_id = r.id; $("[data-upname]", box).textContent = file.name; refresh(); }
+    try { const r = await api("POST", "/api/poster/upload", { data }); p.upload_id = r.id; delete p.source_url; $("[data-upname]", box).textContent = file.name; refresh(); }
     catch (e) { $("[data-upname]", box).textContent = e.message; }
   };
+  const useLink = $("[data-uselink]", box);
+  if (useLink) {
+    const go = async () => {
+      const url = $("[data-link]", box).value.trim();
+      if (!url) return;
+      useLink.disabled = true; $("[data-upname]", box).textContent = "Downloading…";
+      try { const r = await api("POST", "/api/poster/from-url", { url }); p.upload_id = r.id; p.source_url = url; $("[data-upname]", box).textContent = "From a link"; refresh(); }
+      catch (e) { $("[data-upname]", box).textContent = e.message; }
+      useLink.disabled = false;
+    };
+    useLink.onclick = go;
+    $("[data-link]", box).onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } };
+  }
   if (p.style !== "none") refresh();
   return refresh;
 }

@@ -440,3 +440,6 @@ input[type=text], input[type=number], input[type=password], input[type=url], inp
 .progress { height: 6px; border-radius: 99px; background: rgba(255,255,255,.08); margin-top: 12px; overflow: hidden; }
 .progress i { display: block; height: 100%; background: var(--accent, #ff6b4a); transition: width .4s; }
 input[type=search]::-webkit-search-cancel-button { filter: grayscale(1) brightness(1.6); cursor: pointer; }
+.upload-row.stack { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.upload-row.stack > .row { flex-wrap: nowrap; }
+.upload-row.hidden { display: none; }

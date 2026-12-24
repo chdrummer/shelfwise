@@ -55,6 +55,60 @@ def save_upload(data_url: str) -> str:
     return pid
 
 
+BROWSER_UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+              "Chrome/131.0.0.0 Safari/537.36")
+
+
+def normalize_image_url(url: str) -> str:
+    """Turn the links people copy from poster sites into direct image links."""
+    url = (url or "").strip()
+    if not re.match(r"^https?://", url, re.I):
+        raise PosterError("Paste a link that starts with http:// or https://")
+    # ThePosterDB: a poster's page -> its image
+    m = re.match(r"^https?://(?:www\.)?theposterdb\.com/(?:poster/|posters/\d+/?\?poster=)(\d+)", url, re.I)
+    if m:
+        return f"https://theposterdb.com/api/assets/{m.group(1)}"
+    if re.match(r"^https?://(?:www\.)?theposterdb\.com/(?:set|posters)/", url, re.I):
+        raise PosterError("That's a TPDb set or title page. Open the poster you want and copy its link (or its image address).")
+    if re.match(r"^https?://(?:www\.)?mediux\.pro/(?:sets|boxsets|movies|shows|collections|user)/", url, re.I):
+        raise PosterError("That's a MediUX page. Right-click the poster you want and copy its image address.")
+    return url
+
+
+def save_from_url(url: str, client: Optional[httpx.Client] = None) -> str:
+    """Download one poster from a link (TPDb, MediUX or anywhere) and keep it like an upload."""
+    url = normalize_image_url(url)
+    c = client or httpx.Client(follow_redirects=True, timeout=25, headers={"User-Agent": BROWSER_UA,
+                                                                            "Accept": "image/*,*/*;q=0.8"})
+    try:
+        with c.stream("GET", url) as r:
+            if r.status_code in (401, 403):
+                raise PosterError("That site wouldn't hand over the image (it may need you to be signed in). "
+                                  "Download it yourself and use Choose image instead.")
+            if r.status_code == 404:
+                raise PosterError("Nothing found at that link.")
+            if r.status_code >= 400:
+                raise PosterError(f"That site answered with an error ({r.status_code}).")
+            chunks, size = [], 0
+            for chunk in r.iter_bytes():
+                size += len(chunk)
+                if size > MAX_UPLOAD:
+                    raise PosterError("That image is too big (15 MB max).")
+                chunks.append(chunk)
+    except httpx.HTTPError as e:
+        raise PosterError(f"Couldn't download that link ({e.__class__.__name__}).")
+    finally:
+        if client is None:
+            c.close()
+    img = posters.open_image(b"".join(chunks))
+    if img is None:
+        raise PosterError("That link isn't an image. Copy the image's own address (right-click the poster).")
+    img = posters.cover(img, posters.W, posters.H)
+    pid = uuid.uuid4().hex[:16]
+    img.save(upload_dir() / f"{pid}.jpg", "JPEG", quality=92)
+    return pid
+
+
 def _load_upload(pid: str) -> Optional[Image.Image]:
     if not re.fullmatch(r"[0-9a-f]{16}", pid or ""):
         return None

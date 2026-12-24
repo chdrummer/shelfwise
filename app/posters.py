@@ -21,7 +21,7 @@ STYLES = {
     "spotlight": "Spotlight (blurred backdrop)",
     "title": "Title card",
     "tmdb": "Official TMDB artwork (franchise collections)",
-    "upload": "My own image",
+    "upload": "My own image or a link",
 }
 FONTS = {
     "bold": ("Anton-Regular.ttf", None, "Bold"),
