@@ -890,6 +890,57 @@ def poster_upload(body: dict = Body(...)):
         raise HTTPException(400, str(e))
 
 
+@app.get("/api/mediux/sets")
+def mediux_sets(tmdb_collection: str):
+    from .sources import mediux
+    b = backend(required=False)
+    if b is not None and b.demo:
+        return {"sets": _demo_mediux_sets()}
+    if not str(tmdb_collection).isdigit():
+        raise HTTPException(400, "MediUX sets need a TMDB collection.")
+    try:
+        return {"sets": mediux.collection_sets(tmdb_collection)}
+    except mediux.MediuxError as e:
+        raise HTTPException(502, str(e))
+
+
+def _demo_mediux_sets() -> list:
+    import io
+    from PIL import Image, ImageDraw
+    out = []
+    for i, (name, col) in enumerate((("NeonDreams", (220, 60, 120)), ("MinimalMike", (40, 120, 200)),
+                                     ("RetroRay", (240, 170, 40)))):
+        im = Image.new("RGB", (200, 300), col)
+        d = ImageDraw.Draw(im)
+        d.ellipse([50, 90, 150, 190], fill=(255, 255, 255))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=80)
+        uri = "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+        out.append({"id": 9000 + i, "title": f"Set #{9000 + i}", "creator": name, "downloads": 500 - i * 120,
+                    "updated": None, "language": "xx" if i else "en", "thumb": uri, "image": uri,
+                    "movie_posters": 3 + i, "url": "https://mediux.io"})
+    return out
+
+
+@app.post("/api/mediux/apply")
+def mediux_apply(body: dict = Body(...)):
+    from .sources import mediux
+    set_id = body.get("set_id")
+    b = backend(required=False)
+    try:
+        if b is not None and b.demo:
+            info = next((x for x in _demo_mediux_sets() if x["id"] == int(set_id)), None)
+            if not info:
+                raise HTTPException(404, "No such set.")
+            return {"id": poster_service.save_upload(info["image"]), "creator": info["creator"],
+                    "set_id": info["id"], "url": info["url"]}
+        info = mediux.set_poster(int(set_id))
+        return {"id": poster_service.save_from_url(info["image"]), "creator": info["creator"],
+                "set_id": int(set_id), "url": f"https://mediux.io/collection-set/{int(set_id)}"}
+    except (mediux.MediuxError, poster_service.PosterError) as e:
+        raise HTTPException(400, str(e))
+
+
 @app.post("/api/poster/from-url")
 def poster_from_url(body: dict = Body(...)):
     try:

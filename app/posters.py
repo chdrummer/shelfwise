@@ -21,6 +21,7 @@ STYLES = {
     "spotlight": "Spotlight (blurred backdrop)",
     "title": "Title card",
     "tmdb": "Official TMDB artwork (franchise collections)",
+    "mediux": "MediUX set (franchises)",
     "upload": "My own image or a link",
 }
 FONTS = {

@@ -51,7 +51,7 @@ def save_settings(lib_key: str, values: dict) -> dict:
     for k in ("remove_prefix", "remove_suffix"):
         if k in values:
             cur[k] = str(values[k] or "").strip()[:40]
-    if values.get("poster") in ("tmdb", "mosaic", "title", "none"):
+    if values.get("poster") in ("tmdb", "mediux", "mosaic", "title", "none"):
         cur["poster"] = values["poster"]
     if values.get("sort") in SORTS:
         cur["sort"] = values["sort"]
@@ -207,11 +207,28 @@ def _demo_mapping(items) -> dict:
     return out
 
 
+def _mediux_poster(backend, tmdb_collection_id: str) -> dict:
+    """The most downloaded MediUX set's poster, or TMDB's artwork when MediUX has none."""
+    if backend.demo:
+        return {"style": "tmdb"}
+    from . import poster_service
+    from .sources import mediux
+    try:
+        sets = mediux.collection_sets(tmdb_collection_id, limit=1, most_downloaded=True)
+        if sets:
+            pid = poster_service.save_from_url(sets[0]["image"])
+            return {"style": "mediux", "upload_id": pid, "mediux_set": sets[0]["id"],
+                    "credit": sets[0]["creator"], "source_url": sets[0]["url"]}
+    except Exception as e:
+        log.info("MediUX poster for franchise %s skipped: %s", tmdb_collection_id, e)
+    return {"style": "tmdb"}
+
+
 def make_rule(lib_key: str, f: dict, s: dict) -> dict:
     return {"name": clean_name(f["name"], s), "library": str(lib_key),
             "sources": [{"type": "tmdb", "list": "collection", "id": f["id"]}],
             "sort": s["sort"], "schedule": s["schedule"], "mode": "sync",
-            "poster": {"style": s["poster"]} if s["poster"] != "none" else {},
+            "poster": {"style": "tmdb" if s["poster"] == "mediux" else s["poster"]} if s["poster"] != "none" else {},
             "draft": not s["build"], "auto": {"kind": "franchise", "id": f["id"]}}
 
 
@@ -237,6 +254,8 @@ def apply(backend, lib_key: str, progress=None) -> dict:
         if rule["name"].lower() in names:
             skipped.append(rule["name"])
             continue
+        if s["poster"] == "mediux":
+            rule["poster"] = _mediux_poster(backend, f["id"])
         row = db.add_collection(rule)
         names.add(rule["name"].lower())
         added.append(row["id"])

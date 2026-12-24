@@ -624,7 +624,7 @@ async function loadPosterPreview(imgEl, warnEl, rule) {
 function posterEditor(box, ruleOrHolder, getRule, { allowUpload = true, allowText = true } = {}) {
   const p = ruleOrHolder.poster;
   const m = S.meta;
-  const styles = Object.entries(m.poster_styles).filter(([k]) => allowUpload || !["upload", "tmdb"].includes(k));
+  const styles = Object.entries(m.poster_styles).filter(([k]) => allowUpload || !["upload", "tmdb", "mediux"].includes(k));
   box.innerHTML = `
     <div class="poster-ed">
       <div class="stack">
@@ -644,7 +644,8 @@ function posterEditor(box, ruleOrHolder, getRule, { allowUpload = true, allowTex
               <span class="small muted" data-upname>${p.upload_id ? (p.source_url ? "From a link" : "Image uploaded") : "JPG or PNG, any size"}</span></div>
             <div class="row" style="gap:8px"><input type="url" data-link placeholder="…or paste a link: TPDb, MediUX or any image" value="${esc(p.source_url || "")}" style="flex:1;min-width:0"><button type="button" data-uselink>Use link</button></div>
           </div>
-          <label class="check small ${["upload", "tmdb"].includes(p.style) ? "" : "hidden"}" data-showtitle><input type="checkbox" ${p.show_title ? "checked" : ""}> Put the title on the image</label>
+          <div class="mediux-row ${p.style === "mediux" ? "" : "hidden"}" data-mediux></div>
+          <label class="check small ${["upload", "tmdb", "mediux"].includes(p.style) ? "" : "hidden"}" data-showtitle><input type="checkbox" ${p.show_title ? "checked" : ""}> Put the title on the image</label>
         </div>
         <p class="small muted none-note ${p.style === "none" ? "" : "hidden"}">Plex keeps whatever poster it has now.</p>
       </div>
@@ -658,8 +659,44 @@ function posterEditor(box, ruleOrHolder, getRule, { allowUpload = true, allowTex
     $(".poster-frame", box).classList.toggle("hidden", p.style === "none");
     $(".none-note", box).classList.toggle("hidden", p.style !== "none");
     $(".upload-row", box).classList.toggle("hidden", p.style !== "upload");
-    $("[data-showtitle]", box).classList.toggle("hidden", !["upload", "tmdb"].includes(p.style));
+    $("[data-showtitle]", box).classList.toggle("hidden", !["upload", "tmdb", "mediux"].includes(p.style));
+    $("[data-mediux]", box).classList.toggle("hidden", p.style !== "mediux");
+    if (p.style === "mediux") mediuxPicker();
     refresh();
+  };
+  const tmdbCollection = () => {
+    const r = getRule() || {};
+    if (r.auto && r.auto.kind === "franchise") return String(r.auto.id);
+    const src = (r.sources || []).find((x) => x.type === "tmdb" && x.list === "collection" && x.id);
+    const mm = src && String(src.id).match(/(\d+)/);
+    return mm ? mm[1] : null;
+  };
+  let mediuxFor = null;
+  const mediuxPicker = async () => {
+    const row = $("[data-mediux]", box), cid = tmdbCollection();
+    if (!cid) { row.innerHTML = '<p class="small muted">MediUX sets are for franchise collections (a TMDB collection source, or one made by Automatic franchises).</p>'; mediuxFor = null; return; }
+    if (mediuxFor === cid && row.dataset.loaded) return;
+    mediuxFor = cid; row.dataset.loaded = "";
+    row.innerHTML = '<p class="small muted"><span class="spinner small-spin"></span> Looking on MediUX…</p>';
+    let res;
+    try { res = await api("GET", `/api/mediux/sets?tmdb_collection=${cid}`); } catch (e) { row.innerHTML = `<p class="small danger">${esc(e.message)}</p>`; return; }
+    row.dataset.loaded = "1";
+    const sets = res.sets || [];
+    if (!sets.length) { row.innerHTML = '<p class="small muted">MediUX has no sets for this franchise yet.</p>'; return; }
+    row.innerHTML = `<p class="small muted" style="margin:0 0 6px">${sets.length} set${sets.length === 1 ? "" : "s"} on MediUX. Pick one:</p>
+      <div class="mx-grid">${sets.map((x) => `<button type="button" class="mx-set ${p.mediux_set === x.id ? "on" : ""}" data-mx="${x.id}" title="${esc(x.title)} by ${esc(x.creator)}">
+        <img alt="" loading="lazy" src="${esc(x.thumb)}" onerror="if(this.dataset.f!=='1'){this.dataset.f='1';this.src=${esc(JSON.stringify(x.image))}}">
+        <span><b>${esc(x.creator)}</b><small>${(x.downloads || 0).toLocaleString()} downloads${x.language === "xx" ? " · textless" : ""}</small></span></button>`).join("")}</div>
+      <p class="small muted" style="margin:6px 0 0">Artwork by MediUX's creators. ${p.credit ? `Using <a href="https://mediux.io/collection-set/${esc(p.mediux_set)}" target="_blank" rel="noopener">${esc(p.credit)}'s set</a>.` : ""}</p>`;
+    $$("[data-mx]", row).forEach((b) => (b.onclick = async () => {
+      $$("[data-mx]", row).forEach((x) => x.classList.toggle("on", x === b)); b.classList.add("busy");
+      try {
+        const r = await api("POST", "/api/mediux/apply", { set_id: Number(b.dataset.mx) });
+        Object.assign(p, { upload_id: r.id, mediux_set: r.set_id, credit: r.creator, source_url: r.url });
+        row.dataset.loaded = ""; mediuxPicker(); refresh();
+      } catch (e) { toast(e.message, true); }
+      b.classList.remove("busy");
+    }));
   };
   box.addEventListener("click", (e) => {
     const s = e.target.closest("[data-style]"), c = e.target.closest("[data-color]"), f = e.target.closest("[data-font]");
@@ -693,6 +730,7 @@ function posterEditor(box, ruleOrHolder, getRule, { allowUpload = true, allowTex
     useLink.onclick = go;
     $("[data-link]", box).onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); go(); } };
   }
+  if (p.style === "mediux") mediuxPicker();
   if (p.style !== "none") refresh();
   return refresh;
 }
@@ -1398,7 +1436,7 @@ async function viewFranchises() {
       <h3>Settings</h3>
       <div class="grid3">
         <label class="field"><span>Make a collection when you own at least</span>${sel("fr-min", [1, 2, 3, 4, 5].map((n) => [n, `${n} movie${n === 1 ? "" : "s"}`]), st.min_items)}</label>
-        <label class="field"><span>Poster</span>${sel("fr-poster", [["tmdb", "Official TMDB artwork"], ["mosaic", "Mosaic of its posters"], ["title", "Title card"], ["none", "Leave Plex's"]], st.poster)}</label>
+        <label class="field"><span>Poster</span>${sel("fr-poster", [["tmdb", "Official TMDB artwork"], ["mediux", "MediUX: most downloaded set (else TMDB)"], ["mosaic", "Mosaic of its posters"], ["title", "Title card"], ["none", "Leave Plex's"]], st.poster)}</label>
         <label class="field"><span>Order inside each collection</span>${sel("fr-sort", [["release_asc", "Release date, oldest first"], ["release_desc", "Release date, newest first"], ["title", "Title"]], st.sort)}</label>
         <label class="field"><span>Drop from the start of names</span><input type="text" id="fr-pre" value="${esc(st.remove_prefix)}" placeholder="e.g. The"></label>
         <label class="field"><span>Drop from the end of names</span><input type="text" id="fr-suf" value="${esc(st.remove_suffix)}" placeholder="e.g. Collection"></label>

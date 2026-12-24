@@ -82,7 +82,7 @@ def normalize(rule: dict) -> dict:
     r["collection_mode"] = r.get("collection_mode") if r.get("collection_mode") in (
         "hide", "hide_items", "show_items", "default") else None
     p = r.get("poster") or {}
-    r["poster"] = {k: p[k] for k in ("style", "color", "font", "text", "subtitle", "upload_id", "show_title", "source_url")
+    r["poster"] = {k: p[k] for k in ("style", "color", "font", "text", "subtitle", "upload_id", "show_title", "source_url", "mediux_set", "credit")
                    if p.get(k) not in (None, "")}
     if not r["poster"].get("style"):
         r["poster"]["style"] = "none"

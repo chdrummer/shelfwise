@@ -161,11 +161,13 @@ def render(rule: dict, backend: Backend, settings: dict, items: Optional[list] =
         return None, []
     warnings = []
     base = None
-    if style == "upload":
+    if style in ("upload", "mediux"):
         base = _load_upload(opts.get("upload_id"))
         if base is None:
-            warnings.append("Choose an image to upload.")
+            warnings.append("Pick a MediUX set." if style == "mediux" else "Choose an image to upload.")
             style = "title"
+        else:
+            style = "upload"
     elif style == "tmdb":
         if backend.demo:
             warnings.append("Demo mode can't fetch TMDB artwork, so this shows the spotlight style instead.")
