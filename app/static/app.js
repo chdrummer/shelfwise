@@ -47,7 +47,7 @@ function modal(html, onMount) {
   m.hidden = false;
   if (onMount) onMount($("#modal-body"));
 }
-function closeModal() { $("#modal").hidden = true; $("#modal-body").innerHTML = ""; }
+function closeModal() { $("#modal").hidden = true; $("#modal").classList.remove("news"); $("#modal-body").innerHTML = ""; }
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" || e.target.classList.contains("modal-x")) closeModal(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
 
@@ -177,6 +177,7 @@ async function route() {
     const inHome = ["/", "/new", "/packs", "/import", "/arrange"].includes(path) || path.startsWith("/edit");
     $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === "home" ? inHome : a.getAttribute("href") === "#" + path));
     if (S.status.connected && !S.libs.length) await loadLibs();
+    if (!S.newsChecked && S.status.connected && !path.startsWith("/setup")) { S.newsChecked = true; setTimeout(checkWhatsNew, 700); }
     if (path.startsWith("/setup")) return viewSetup(params);
     if (path === "/") return viewHome();
     if (path.startsWith("/edit/")) return viewEditor(path.split("/")[2], params);
@@ -1726,6 +1727,57 @@ function renderImport(res) {
 // ---------------------------------------------------------------------------
 // settings
 // ---------------------------------------------------------------------------
+// ---------------------------------------------------------------------------
+// "What's new" after an update
+// ---------------------------------------------------------------------------
+const NEWS_ICONS = {
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>',
+  franchise: '<rect x="2" y="7" width="6" height="13" rx="1.2"/><rect x="9" y="4" width="6" height="16" rx="1.2"/><rect x="16" y="9" width="6" height="11" rx="1.2"/>',
+  poster: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="m8 15 3-3 2 2 3-4"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  backup: '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/>',
+  trakt: '<circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>',
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+};
+
+async function checkWhatsNew() {
+  let r;
+  try { r = await api("GET", "/api/whatsnew"); } catch (e) { return; }
+  if (!r.show || !$("#modal").hidden) return;
+  showWhatsNew(r, false);
+  api("POST", "/api/whatsnew/seen").catch(() => {});
+}
+
+function showWhatsNew(r, fromSettings) {
+  const vs = r.versions || [];
+  if (!vs.length) { toast("No release notes in this build."); return; }
+  const many = vs.length > 1;
+  const icon = (k) => `<span class="news-ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NEWS_ICONS[k] || NEWS_ICONS.spark}</svg></span>`;
+  const versionBlock = (v) => {
+    const main = v.items.filter((i) => !i.minor), minor = v.items.filter((i) => i.minor);
+    return `${many ? `<div class="news-ver"><b>${esc(v.version)}</b><span class="muted small">${esc(v.date || "")}</span></div>` : ""}
+      ${v.intro && (many || fromSettings) ? `<p class="small muted" style="margin:0 0 4px">${esc(v.intro)}</p>` : ""}
+      <div class="news-items">${main.map((i) => `<div class="news-item">${icon(i.icon)}<div><b>${esc(i.title)}</b>${i.text ? `<span>${esc(i.text)}</span>` : ""}
+        ${i.link ? `<a href="${esc(i.link)}" class="news-go" data-go>${esc(i.label || "Take a look")} →</a>` : ""}</div></div>`).join("")}</div>
+      ${minor.length ? `<div class="news-also"><b class="small">Also</b><ul>${minor.map((i) => `<li>${esc(i.title)}</li>`).join("")}</ul></div>` : ""}`;
+  };
+  const head = fromSettings ? "Release notes" : many ? `${vs.length} updates since you last looked` : "What's new in Shelfwise";
+  modal(`<div class="news-head">
+      <svg width="52" height="52" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="15" fill="#111113"/><rect x="12" y="14" width="17" height="17" rx="3" fill="#ff6b4a"/><rect x="35" y="14" width="17" height="17" rx="3" fill="#f4f4f5" opacity=".85"/><rect x="12" y="35" width="17" height="17" rx="3" fill="#f4f4f5" opacity=".5"/><rect x="35" y="35" width="17" height="17" rx="3" fill="#ff6b4a" opacity=".6"/></svg>
+      <div><span class="news-badge">${fromSettings ? `You're on ${esc(r.current)}` : `Updated to ${esc(r.current)}`}</span><h2 id="news-h">${esc(head)}</h2></div>
+      <button type="button" class="news-x" aria-label="Close" onclick="closeModal()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    </div>
+    <div class="news-body">${vs.map(versionBlock).join('<hr class="news-sep">')}</div>
+    <div class="news-foot"><a href="https://github.com/chdrummer/shelfwise/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Full changelog</a><span class="spacer"></span>
+      <button type="button" class="primary" onclick="closeModal()">Got it</button></div>`, (body) => {
+    $("#modal").classList.add("news");
+    $("#modal .modal-card").setAttribute("aria-labelledby", "news-h");
+    $$("[data-go]", body).forEach((a) => a.addEventListener("click", () => setTimeout(closeModal, 0)));
+    const btn = $(".news-foot .primary", body); if (btn) btn.focus();
+  });
+}
+
 async function hookSettings(box) {
   let info;
   try { info = await api("GET", "/api/webhooks"); } catch (e) { box.innerHTML = `<p class="small danger">${esc(e.message)}</p>`; return; }
@@ -1890,7 +1942,7 @@ async function viewSettings() {
       <div class="bk-folder" id="bk-folder"><span class="spinner small-spin"></span></div>
     </div>
     <div class="card row"><div style="flex:1;min-width:200px"><h3 style="margin:0">Import from Kometa</h3><p class="small muted" style="margin:2px 0 0">Bring over collections from your Kometa or Plex Meta Manager files.</p></div><a class="btn" href="#/import">Open import</a></div>
-    <p class="small muted">${esc(APP())} ${/^\d+\.\d+\.\d+$/.test(st.version || "") ? `<a href="https://github.com/chdrummer/shelfwise/releases/tag/v${esc(st.version)}" target="_blank" rel="noopener">v${esc(st.version)}</a>` : esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
+    <p class="small muted"><button type="button" class="linkish" id="news-open">What's new</button> · ${esc(APP())} ${/^\d+\.\d+\.\d+$/.test(st.version || "") ? `<a href="https://github.com/chdrummer/shelfwise/releases/tag/v${esc(st.version)}" target="_blank" rel="noopener">v${esc(st.version)}</a>` : esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
   wireKeyTests(app);
   arrSettings();
   hookSettings($("#hook-ui"));
@@ -1921,6 +1973,7 @@ async function viewSettings() {
     restoreFlow(data, (mode, settings) => api("POST", "/api/restore", { data, mode, settings }));
   };
   backupFolder($("#bk-folder"));
+  $("#news-open").onclick = async () => { try { showWhatsNew(await api("GET", "/api/whatsnew?all=1"), true); } catch (e) { toast(e.message, true); } };
   if ($("#trakt-in")) $("#trakt-in").onclick = async () => {
     await api("POST", "/api/settings", { trakt_client_id: $("#s-trakt").value, trakt_client_secret: $("#s-trakt-secret").value });
     traktSignIn();

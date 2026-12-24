@@ -5,10 +5,17 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 ## 0.2.0 (unreleased)
 
 - **Update when something new arrives.** Point Radarr and Sonarr's webhook at Shelfwise (Settings shows the URL and steps). When they import a movie or show, Shelfwise waits for Plex to add it, then rebuilds only the collections it belongs in.
+  <!-- app: link=#/settings label="Set it up in Settings" icon=refresh text="Radarr and Sonarr tell Shelfwise about each import, and only the collections that title belongs in are rebuilt." -->
 - **Automatic franchises.** New collection → Automatic franchises makes one collection for every TMDB franchise you own enough movies from (Star Wars, Toy Story, John Wick…), and can keep checking weekly for new ones. Delete one and it stays gone. Kometa's `tmdb_collection` dynamic collections import as this.
+  <!-- app: link=#/franchises label="Find your franchises" icon=franchise text="One collection for every franchise you own a few movies from, kept up to date by itself." -->
 - **Search and sort the Collections page** by name, size, last built, newest or oldest. Your choice is remembered.
+  <!-- app: link=#/ label="Try it" icon=search title="Search and sort your shelves" text="Find any collection fast, by name, size or when it was last built." -->
 - **MediUX poster sets.** Franchise collections get a “MediUX set” poster style: pick from the sets MediUX's creators have made for that franchise (no account needed). Automatic franchises can also use each franchise's most downloaded set by themselves, falling back to TMDB artwork.
+  <!-- app: icon=poster text="Franchise collections can use designer poster sets from MediUX, no account needed." -->
 - **Posters from a link.** Under “My own image or a link”, paste a poster's link from ThePosterDB, MediUX or anywhere else, and Shelfwise downloads it and uses it. TPDb poster page links work as they are.
+  <!-- app: icon=poster text="Paste a poster link from ThePosterDB, MediUX or anywhere else." -->
+- **What's new after updates.** The first time you open Shelfwise after an update, a window shows what changed, with shortcuts to try the new things. If you skipped versions, it shows them all. Open it again any time from the bottom of Settings.
+  <!-- app: icon=spark text="This window. It shows once after each update; reopen it from the bottom of Settings." -->
 - Lists from TMDB, Trakt and MDBList are reused for 10 minutes, so building many collections in a row makes fewer requests.
 
 ## 0.1.0 (2026-12-24)

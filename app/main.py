@@ -417,6 +417,22 @@ def franchise_include(lib_key: str, fid: str):
 
 
 # ---------------------------------------------------------------------------
+# What's new after an update
+# ---------------------------------------------------------------------------
+@app.get("/api/whatsnew")
+def whatsnew_get(all: bool = False):
+    from . import whatsnew
+    return whatsnew.recent() if all else whatsnew.pending()
+
+
+@app.post("/api/whatsnew/seen")
+def whatsnew_seen():
+    from . import whatsnew
+    whatsnew.mark_seen()
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------------------
 # Radarr / Sonarr import webhooks
 # ---------------------------------------------------------------------------
 @app.post("/api/webhook/{token}")
