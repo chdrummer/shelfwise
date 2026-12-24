@@ -1674,7 +1674,7 @@ async function viewSettings() {
       <div class="bk-folder" id="bk-folder"><span class="spinner small-spin"></span></div>
     </div>
     <div class="card row"><div style="flex:1;min-width:200px"><h3 style="margin:0">Import from Kometa</h3><p class="small muted" style="margin:2px 0 0">Bring over collections from your Kometa or Plex Meta Manager files.</p></div><a class="btn" href="#/import">Open import</a></div>
-    <p class="small muted">${esc(APP())} ${esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
+    <p class="small muted">${esc(APP())} ${/^\d+\.\d+\.\d+$/.test(st.version || "") ? `<a href="https://github.com/chdrummer/shelfwise/releases/tag/v${esc(st.version)}" target="_blank" rel="noopener">v${esc(st.version)}</a>` : esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
   wireKeyTests(app);
   arrSettings();
   if (st.connected) libraryPicker($("#lib-picker"));

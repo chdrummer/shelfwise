@@ -55,7 +55,15 @@ Shelfwise is in **Community Applications**:
 
 **Updating:** on the **Docker** tab, click **Check for Updates**, then **apply update** next to Shelfwise. Your collections and settings live in `appdata/shelfwise` and are kept.
 
-The image is `ghcr.io/chdrummer/shelfwise:latest` (amd64 and arm64), rebuilt on every change to `main`.
+### Versions
+
+| Tag | What you get |
+| --- | --- |
+| `latest` | The newest release. This is what Community Applications installs. |
+| `0.1.0`, `0.1` | A fixed release, if you never want surprise updates. |
+| `dev` | Every change as it lands, before it's released. Might be broken. |
+
+Images are at `ghcr.io/chdrummer/shelfwise` for amd64 and arm64. What changed in each release is in the [changelog](CHANGELOG.md) and on the [releases page](https://github.com/chdrummer/shelfwise/releases).
 
 ## Install with Docker / Compose
 

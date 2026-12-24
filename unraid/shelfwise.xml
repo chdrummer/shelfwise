@@ -12,6 +12,10 @@
   <Category>MediaApp:Video Tools:Utilities</Category>
   <WebUI>http://[IP]:[PORT:8765]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/chdrummer/shelfwise/main/unraid/shelfwise.xml</TemplateURL>
+  <Changes>
+### 0.1.0 (2026-12-24)
+- First release. See the full list at https://github.com/chdrummer/shelfwise/blob/main/CHANGELOG.md
+  </Changes>
   <Requires>A Plex Media Server you can sign in to.</Requires>
   <Icon>https://raw.githubusercontent.com/chdrummer/shelfwise/main/app/static/icon.png</Icon>
   <ExtraParams/>
