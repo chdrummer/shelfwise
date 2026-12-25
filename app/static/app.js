@@ -1241,7 +1241,7 @@ async function viewEditor(id, params) {
           <div><span class="small muted">Show on</span><div class="row" style="margin-top:4px">
             ${[["library", "Library recommended"], ["home", "My Home"], ["shared", "Friends' Home"]].map(([k, l]) => `
               <label class="check"><input type="checkbox" data-vis="${k}" ${rule.visibility[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
-            <p class="small muted" style="margin-top:4px">${esc(APP())} only changes this in Plex if you change a box here.</p></div>
+            <p class="small muted" style="margin-top:4px">Leave all unticked to keep Plex's current setting.</p></div>
         </div>
         <div class="card" id="poster-card"><h3>Poster</h3><div id="poster-ui"></div></div>
         <div class="card stack"><h3>Keep it updated</h3>
@@ -1398,19 +1398,10 @@ async function viewEditor(id, params) {
   $("#f-sched").onchange = (e) => (rule.schedule = e.target.value);
   $("#f-enabled").onchange = (e) => (rule.enabled = e.target.checked);
   seasonEditor($("#season-ui"), rule);
-  // Untouched boxes leave Plex alone. Once one is changed, all three are saved, so unticking really turns it off.
-  let visTouched = false;
   $$("[data-vis]").forEach((c) => (c.onchange = () => {
-    visTouched = true;
     rule.visibility = {};
-    $$("[data-vis]").forEach((x) => (rule.visibility[x.dataset.vis] = x.checked));
+    if ($$("[data-vis]").some((x) => x.checked)) $$("[data-vis]").forEach((x) => (rule.visibility[x.dataset.vis] = x.checked));
   }));
-  if (row && !rule.draft && !Object.keys(rule.visibility).length) {
-    const boxes = $$("[data-vis]");
-    api("GET", `/api/collections/${row.id}/visibility`).then((now) => {
-      if (now && !visTouched) boxes.forEach((x) => (x.checked = !!now[x.dataset.vis]));
-    }).catch(() => { /* the boxes just stay empty */ });
-  }
   $("#pv-btn").onclick = runPreview;
   posterChanged = posterEditor($("#poster-ui"), rule, () => rule);
   arrEditor($("#arr-ui"), rule);

@@ -2,13 +2,10 @@
 from __future__ import annotations
 
 import logging
-import re
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Optional
-
-import requests
 
 from . import db
 from .backend import Backend
@@ -32,27 +29,6 @@ def _lock_for(cid: int) -> threading.Lock:
 
 class RuleError(ValueError):
     pass
-
-
-def explain(e: Exception) -> str:
-    """An error as a sentence. Plex errors arrive with an address and a web page attached; the log keeps those."""
-    text = str(e)
-    m = re.match(r"\((\d{3})\) \w+; https?://", text)  # how python-plexapi words Plex's answers
-    if m:
-        code = int(m.group(1))
-        if code >= 500:
-            return (f"Plex had an internal error ({code}). Try again in a minute. "
-                    "If it keeps happening, restart Plex.")
-        if code in (401, 403):
-            return f"Plex refused the request ({code}). Try signing in to Plex again in Settings."
-        if code == 404:
-            return "Plex couldn't find something it needed (404). Try building again."
-        return f"Plex didn't accept the request ({code})."
-    if isinstance(e, requests.Timeout):
-        return "Plex took too long to answer. Try again in a minute."
-    if isinstance(e, requests.ConnectionError):
-        return "Couldn't reach Plex. Check that it's running."
-    return f"{e.__class__.__name__}: {text}"
 
 
 def normalize(rule: dict) -> dict:
@@ -291,7 +267,7 @@ def run_collection(cid: int, backend: Backend) -> dict:
                     db.update_collection(cid, rule)
         except Exception as e:
             log.exception("Run failed")
-            result = {"status": "error", "message": explain(e)}
+            result = {"status": "error", "message": f"{e.__class__.__name__}: {e}"}
         db.record_run(cid, result["status"], result["message"])
         return result
 
@@ -343,7 +319,7 @@ def _off_season(rule: dict, backend: Backend) -> dict:
             note = "left as is"
     except Exception as e:
         log.warning("Off-season step failed: %s", e)
-        return {"status": "error", "message": f"Off season, but couldn't update Plex: {explain(e)}"}
+        return {"status": "error", "message": f"Off season, but couldn't update Plex: {e}"}
     span = seasons.describe(s)
     msg = f"Off season ({span}): {note}, {when}" if note else f"Waiting for its season ({span})"
     return {"status": "offseason", "message": msg}
