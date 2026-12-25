@@ -129,3 +129,21 @@ def test_top_rated_by_year_pack(client):
     y = years[0]
     assert q["release.after"] == f"{y}-01-01" and q["votes.gte"] == 1000 and q["sort_by"] == "rating.desc"
     assert rules[0]["limit"] == 250 and rules[0]["sort"] == "source"
+
+
+def test_top_rated_by_decade_and_genre_packs(client):
+    libs = client.get("/api/libraries").json()
+    lib = next(l for l in libs if l["type"] == "movie")["key"]
+    packs = {p["id"]: p for p in client.get(f"/api/starter-packs/{lib}").json()}
+    dec = packs["decades_top"]["rules"]
+    assert dec and all(r["name"].startswith("Top Rated of the ") for r in dec)
+    for r in dec:
+        q = r["sources"][0]["search"]
+        start = int(q["release.after"][:4])
+        assert q["release.before"] == f"{start + 9}-12-31"
+        assert q["votes.gte"] == (1000 if start >= 2000 else 100)
+    gen = {r["name"]: r["sources"][0]["search"] for r in packs["genres_top"]["rules"]}
+    assert len(gen) == 21
+    assert gen["Top Rated in Horror"]["genre.not"] == "documentary"
+    assert "genre.not" not in gen["Top Rated in Documentary"]
+    assert gen["Top Rated in Sci-Fi"]["genre"] == "sci-fi" and gen["Top Rated in Sci-Fi"]["votes.gte"] == 10000

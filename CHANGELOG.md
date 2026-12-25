@@ -4,8 +4,9 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 
 ## 0.3.0 (unreleased)
 
-- **Top rated by year.** A new starter pack makes “Top Rated of 2026”, “Top Rated of 2025” and so on, back to 2000: IMDb's highest-rated titles of each year with 1,000+ votes, for the years your library has. No key needed.
-  <!-- app: link=#/packs label="See the pack" icon=list text="“Top Rated of 2025” and friends: IMDb's best of each year, for the years in your library." -->
+- **Top rated by year, decade and genre.** Three new starter packs, built on IMDb searches (no key needed):
+  “Top Rated of 2025” (1,000+ votes), “Top Rated of the 1980s” (1,000+ votes from the 2000s on, 100+ before) and “Top Rated in Horror” for all 21 IMDb genres (rating 5+, 10,000+ votes, documentaries kept to their own).
+  <!-- app: link=#/packs label="See the packs" icon=list title="Top rated by year, decade and genre" text="IMDb's best of each year, each decade and each genre, as ready-made collections." -->
 
 ## 0.2.0 (2026-12-24)
 

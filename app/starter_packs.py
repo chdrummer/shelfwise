@@ -64,6 +64,45 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
                   for y in years],
     })
 
+    # Top rated of each decade, from IMDb
+    out.append({
+        "id": "decades_top", "title": "Top rated by decade",
+        "description": f"IMDb's highest-rated {noun.lower()} of each decade, like “Top Rated of the 1980s”. "
+                       "No key needed.",
+        "rules": [_rule(lib, f"Top Rated of the {d['name']}s", [{"type": "imdb", "mode": "search", "search": {
+                            "type": kind, "release.after": f"{d['name']}-01-01",
+                            "release.before": f"{int(d['name']) + 9}-12-31",
+                            # older decades have fewer voters on IMDb
+                            "votes.gte": 1000 if int(d["name"]) >= 2000 else 100,
+                            "sort_by": "rating.desc", "limit": 500}}],
+                        sort="source", limit=250, schedule="weekly")
+                  for d in sorted(decades, key=lambda d: d["name"], reverse=True)],
+    })
+
+    # Top rated in each IMDb genre
+    imdb_genres = [("action", "Action"), ("adventure", "Adventure"), ("animation", "Animation"),
+                   ("biography", "Biography"), ("comedy", "Comedy"), ("crime", "Crime"),
+                   ("documentary", "Documentary"), ("drama", "Drama"), ("family", "Family"),
+                   ("fantasy", "Fantasy"), ("history", "History"), ("horror", "Horror"), ("music", "Music"),
+                   ("musical", "Musicals"), ("mystery", "Mystery"), ("romance", "Romance"),
+                   ("sci-fi", "Sci-Fi"), ("sport", "Sport"), ("thriller", "Thriller"), ("war", "War"),
+                   ("western", "Western")]
+    have = {str(g["name"]).lower().replace("science fiction", "sci-fi") for g in opts["genres"]}
+
+    def genre_rule(key, label):
+        q = {"type": kind, "genre": key, "rating.gte": 5, "votes.gte": 10000, "sort_by": "rating.desc", "limit": 1000}
+        if key != "documentary":
+            q["genre.not"] = "documentary"
+        return _rule(lib, f"Top Rated in {label}", [{"type": "imdb", "mode": "search", "search": q}],
+                     sort="source", limit=500, schedule="weekly")
+    out.append({
+        "id": "genres_top", "title": "Top rated by genre",
+        "description": f"IMDb's highest-rated {noun.lower()} in each genre (10,000+ votes, documentaries "
+                       "kept to their own), like “Top Rated in Horror”. No key needed.",
+        # genres your library has come first
+        "rules": [genre_rule(k, l) for k, l in sorted(imdb_genres, key=lambda g: (g[0] not in have and g[1].lower() not in have, g[1]))],
+    })
+
     genres = [g for g in opts["genres"] if g["count"] >= MIN_ITEMS][:14]
     out.append({
         "id": "genres", "title": "Genres",
@@ -178,6 +217,7 @@ KOMETA_DEFAULTS = {
     "content_rating_mal": "content_ratings", "basic": "essentials", "tmdb": "tmdb", "trakt": "trakt",
     "seasonal": "seasonal", "imdb": "awards", "oscars": "awards", "golden": "awards", "bafta": "awards",
     "cannes": "awards", "sundance": "awards", "emmy": "awards", "year": "years",
+    "decades_top": "decades_top", "genre_top": "genres_top",
 }
 
 
