@@ -11,10 +11,12 @@ from pathlib import Path
 from typing import Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
+import httpx
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from .sources import external
 from .sources import imdb as imdb_source
 
 from . import config, db, kometa_import, plex_auth, poster_service, posters, rules, seasons, starter_packs
@@ -268,7 +270,8 @@ def get_settings():
     return {"tmdb_key": mask(db.get_setting("tmdb_key", "")),
             "trakt_client_id": mask(db.get_setting("trakt_client_id", "")),
             "trakt_client_secret": mask(db.get_setting("trakt_client_secret", "")),
-            "mdblist_key": mask(db.get_setting("mdblist_key", ""))}
+            "mdblist_key": mask(db.get_setting("mdblist_key", "")),
+            "watch_region": db.get_setting("watch_region") or "US"}
 
 
 @app.post("/api/settings")
@@ -279,6 +282,8 @@ def save_settings(body: dict = Body(...)):
             if "…" in v:
                 continue  # unchanged masked value
             db.set_setting(k, v or None)
+    if body.get("watch_region"):
+        db.set_setting("watch_region", str(body["watch_region"]).upper()[:2])
     return get_settings()
 
 
@@ -1007,6 +1012,33 @@ def runs():
 # ---------------------------------------------------------------------------
 # Starter packs & Kometa import
 # ---------------------------------------------------------------------------
+@app.get("/api/tmdb/providers")
+def tmdb_providers(media: str = "movie", region: str = ""):
+    """Streaming services in a country (TMDB's data comes from JustWatch)."""
+    region = (region or db.get_setting("watch_region") or "US").upper()[:2]
+    b = backend(required=False)
+    if b is not None and b.demo:
+        names = ["Netflix", "Amazon Prime Video", "Disney Plus", "Max", "Hulu", "Apple TV Plus", "Paramount Plus", "Peacock Premium"]
+        return {"region": region, "credit": external.JUSTWATCH_CREDIT,
+                "providers": [{"id": i + 1, "name": n, "logo": None} for i, n in enumerate(names)]}
+    try:
+        return {"region": region, "credit": external.JUSTWATCH_CREDIT,
+                "providers": external.watch_providers(db.get_setting("tmdb_key", ""), media, region)}
+    except (external.SourceError, httpx.HTTPError) as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/tmdb/regions")
+def tmdb_regions():
+    b = backend(required=False)
+    if b is not None and b.demo:
+        return [{"code": "CA", "name": "Canada"}, {"code": "GB", "name": "United Kingdom"}, {"code": "US", "name": "United States"}]
+    try:
+        return external.watch_regions(db.get_setting("tmdb_key", ""))
+    except (external.SourceError, httpx.HTTPError) as e:
+        raise HTTPException(400, str(e))
+
+
 @app.get("/api/starter-packs/{lib_key}")
 def get_packs(lib_key: str):
     return starter_packs.packs(backend(), lib_key, rules.settings_dict())

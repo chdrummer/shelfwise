@@ -112,6 +112,10 @@ function sourceLabel(s) {
     if (s.list === "discover") {
       const bits = [(s.genres || []).join(s.genres_mode === "any" ? "/" : " + "), (s.keywords || []).slice(0, 3).join(", "), (s.companies || []).join(", "),
         s.date_from || s.date_to ? `${String(s.date_from || "").slice(0, 4)}–${String(s.date_to || "").slice(0, 4)}` : "", s.min_rating ? `★ ${s.min_rating}+` : ""].filter(Boolean);
+      if ((s.providers || []).length) {
+        const names = s.provider_names || s.providers.map((x) => `service ${x}`);
+        return `On ${names.slice(0, 3).join(" or ")}${names.length > 3 ? "…" : ""}${bits.length ? " · " + bits.join(" · ") : ""}`;
+      }
       return "TMDB search · " + (bits.join(" · ") || "everything");
     }
     const short = { list: "TMDB list", collection: "TMDB collection", keyword: "TMDB keyword" };
@@ -784,13 +788,22 @@ async function libraryPicker(box, { compact = false } = {}) {
 // ---------------------------------------------------------------------------
 // TMDB search (Discover) form
 // ---------------------------------------------------------------------------
-function discoverForm(s, onChange) {
+function discoverForm(s, onChange, libType) {
   const wrap = document.createElement("div");
   wrap.className = "stack"; wrap.style.marginTop = "12px";
+  const kinds = [["flatrate", "Subscription"], ["free", "Free"], ["ads", "Free with ads"], ["rent", "Rent"], ["buy", "Buy"]];
+  const extra = Object.entries(s.params || {});
   const on = (arr, g) => (arr || []).map((x) => x.toLowerCase()).includes(g.toLowerCase());
   const chips = (key) => S.meta.tmdb_genres.map((g) => `<button type="button" class="chip ${on(s[key], g) ? "on" : ""}" data-chip="${key}" data-v="${esc(g)}">${esc(g)}</button>`).join("");
   const year = (v) => (v ? String(v).slice(0, 4) : "");
   wrap.innerHTML = `
+    <div class="stream-box">
+      <div class="row" style="gap:10px;align-items:center;flex-wrap:wrap"><b class="small">Streaming on</b><span class="small muted" data-stream-hint>${(s.providers || []).length ? "" : "any service (or none). Pick some to keep only what's streaming there."}</span><span class="spacer"></span>
+        <label class="small muted" style="display:flex;gap:6px;align-items:center">in <select data-region style="width:auto"><option value="${esc(s.region || "")}">${esc(s.region || "…")}</option></select></label></div>
+      <div class="chips" data-provs><span class="small muted"><span class="spinner small-spin"></span></span></div>
+      <div class="row small" style="gap:12px;flex-wrap:wrap;${(s.providers || []).length ? "" : "display:none"}" data-kinds>${kinds.map(([k, l]) => `<label class="check"><input type="checkbox" data-kind="${k}" ${(s.monetization || ["flatrate"]).includes(k) ? "checked" : ""}> ${l}</label>`).join("")}</div>
+      <p class="small muted" style="margin:0">Streaming data by <a href="https://www.justwatch.com" target="_blank" rel="noopener">JustWatch</a>, through TMDB.</p>
+    </div>
     <div><span class="small muted">Genres</span><div class="chips">${chips("genres")}</div>
       <div class="row small" style="margin-top:6px"><label class="check"><input type="radio" name="dm${wrap.dataset.n = Math.round(Math.random() * 1e6)}" value="all" ${s.genres_mode !== "any" ? "checked" : ""}> all of these</label>
       <label class="check"><input type="radio" name="dm${wrap.dataset.n}" value="any" ${s.genres_mode === "any" ? "checked" : ""}> any of these</label></div></div>
@@ -806,7 +819,44 @@ function discoverForm(s, onChange) {
       <label class="field"><span>Order</span><select data-d="sort">${[["popularity", "Most popular"], ["rating", "Highest rated"], ["votes", "Most votes"], ["newest", "Newest"], ["oldest", "Oldest"], ["revenue", "Highest box office"]].map(([k, v]) => `<option value="${k}" ${(s.sort || "popularity") === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
       <label class="field"><span>How many to check</span><input type="number" min="20" max="2000" data-d="limit" value="${s.limit || 250}"></label>
     </div>
+    ${extra.length ? `<p class="small muted" style="margin:0">Also from your import: ${esc(extra.map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(",") : v}`).join(" · "))}</p>` : ""}
     <p class="small muted" style="margin:0">Searches all of TMDB, then keeps what's in your library. Tip: a minimum vote count keeps obscure titles out of "highest rated".</p>`;
+  const loadProviders = async () => {
+    const box = $("[data-provs]", wrap);
+    let res;
+    try { res = await api("GET", `/api/tmdb/providers?media=${libType === "show" ? "show" : "movie"}&region=${encodeURIComponent(s.region || "")}`); }
+    catch (e) { box.innerHTML = `<span class="small danger">${esc(e.message)}</span>`; return; }
+    const chosen = new Set((s.providers || []).map(Number));
+    const all = res.providers.slice(0, 40);
+    for (const id of chosen) if (!all.some((p) => p.id === id)) { const p = res.providers.find((x) => x.id === id); if (p) all.push(p); }
+    box.innerHTML = all.map((p) => `<button type="button" class="chip prov ${chosen.has(p.id) ? "on" : ""}" data-prov="${p.id}" data-name="${esc(p.name)}">${p.logo ? `<img alt="" src="${esc(p.logo)}" width="18" height="18">` : ""}${esc(p.name)}</button>`).join("")
+      + (res.providers.length > 40 ? `<span class="small muted">+${res.providers.length - 40} more not shown</span>` : "");
+    if (!s.region) { s.region = res.region; }
+    const sel = $("[data-region]", wrap);
+    if (sel.options.length <= 1) {
+      api("GET", "/api/tmdb/regions").then((regs) => {
+        sel.innerHTML = regs.map((r) => `<option value="${r.code}" ${r.code === (s.region || res.region) ? "selected" : ""}>${esc(r.name)}</option>`).join("");
+      }).catch(() => {});
+    }
+  };
+  wrap.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-prov]"); if (!b) return;
+    b.classList.toggle("on");
+    const on = $$("[data-prov].on", wrap);
+    s.providers = on.map((x) => Number(x.dataset.prov)); s.provider_names = on.map((x) => x.dataset.name);
+    if (!s.providers.length) { delete s.providers; delete s.provider_names; delete s.monetization; }
+    else {
+      if (!s.monetization) s.monetization = ["flatrate"];
+      // a service has thousands of titles: look further than the usual 50 so the collection isn't tiny
+      if (!s.limit || s.limit < 500) { s.limit = 500; const li = $('[data-d="limit"]', wrap); if (li) li.value = 500; }
+    }
+    $("[data-kinds]", wrap).style.display = s.providers ? "" : "none";
+    $("[data-stream-hint]", wrap).textContent = s.providers ? "" : "any service (or none). Pick some to keep only what's streaming there.";
+    onChange();
+  });
+  $("[data-region]", wrap).onchange = (e) => { s.region = e.target.value; delete s.providers; delete s.provider_names; loadProviders(); onChange(); };
+  $$("[data-kind]", wrap).forEach((c) => (c.onchange = () => { s.monetization = $$("[data-kind]:checked", wrap).map((x) => x.dataset.kind); if (!s.monetization.length) { s.monetization = ["flatrate"]; c.checked = true; } onChange(); }));
+  loadProviders();
   wrap.addEventListener("click", (e) => {
     const c = e.target.closest("[data-chip]"); if (!c) return;
     c.classList.toggle("on");
@@ -1252,7 +1302,7 @@ async function viewEditor(id, params) {
         body.appendChild(filterForm(s.filters, opts, () => { syncWarn(); changed(); }));
       } else if (s.type === "tmdb" && s.list === "discover") {
         body.innerHTML = `<label class="field"><span>Which list</span><select data-f="list">${Object.entries(m.tmdb_lists).map(([k, v]) => `<option value="${k}" ${s.list === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
-        body.appendChild(discoverForm(s, changed));
+        body.appendChild(discoverForm(s, changed, (S.libs.find((l) => l.key === rule.library) || {}).type));
         if (!(S.status.has_tmdb || S.status.demo)) body.insertAdjacentHTML("beforeend", '<p class="small danger">Add a TMDB key in <a href="#/settings">Settings</a> first.</p>');
       } else if (s.type === "tmdb") {
         const needsId = ["list", "collection", "keyword"].includes(s.list);
@@ -1907,6 +1957,7 @@ async function viewSettings() {
         <span class="small muted">${esc(APP())} keeps up with Plex on its own. Use this if something you just changed in Plex (like marking a movie unwatched) isn't showing yet.</span></div>` : ""}</div>
     <div class="card stack"><h3>List services</h3>
       ${keyField("s-tmdb", "tmdb", 'TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a>', settings.tmdb_key, "Not set")}
+      <label class="field" style="max-width:360px"><span class="small muted">Your country, for streaming services</span><select id="s-region"><option value="${esc(settings.watch_region || "US")}">${esc(settings.watch_region || "US")}</option></select></label>
       ${keyField("s-trakt", "trakt", 'Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a> (any name; redirect URI <code>urn:ietf:wg:oauth:2.0:oob</code>)', settings.trakt_client_id, "Not set")}
       <div class="trakt-auth" id="trakt-auth">
         <label class="field"><span class="small muted" style="display:block;margin-bottom:4px">Trakt Client Secret (only needed to sign in, for your recommendations, watchlist and private lists)</span>
@@ -1952,6 +2003,11 @@ async function viewSettings() {
       trakt_client_secret: $("#s-trakt-secret").value, mdblist_key: $("#s-mdb").value });
     await refreshStatus(); toast("Saved"); viewSettings();
   };
+  api("GET", "/api/tmdb/regions").then((regs) => {
+    const sel = $("#s-region"); if (!sel) return;
+    sel.innerHTML = regs.map((r) => `<option value="${r.code}" ${r.code === (settings.watch_region || "US") ? "selected" : ""}>${esc(r.name)}</option>`).join("");
+  }).catch(() => {});
+  $("#s-region").onchange = async (e) => { await api("POST", "/api/settings", { watch_region: e.target.value }); toast("Saved"); };
   if ($("#lib-refresh")) $("#lib-refresh").onclick = async (e) => {
     const b = e.target; b.disabled = true; b.innerHTML = '<span class="spinner"></span> Reading your libraries…';
     try { const r = await api("POST", "/api/libraries/refresh"); S.options = {};

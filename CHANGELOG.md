@@ -14,6 +14,8 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
   <!-- app: icon=poster text="Franchise collections can use designer poster sets from MediUX, no account needed." -->
 - **Posters from a link.** Under “My own image or a link”, paste a poster's link from ThePosterDB, MediUX or anywhere else, and Shelfwise downloads it and uses it. TPDb poster page links work as they are.
   <!-- app: icon=poster text="Paste a poster link from ThePosterDB, MediUX or anywhere else." -->
+- **Streaming services.** TMDB searches can keep only what's streaming on the services you pick (Netflix, Disney+, Max and more) in your country, alongside genres, years and ratings. A new “Streaming services” starter pack makes “On Netflix”, “On Disney+” and so on. Kometa's `tmdb_discover` now imports with all its options. Streaming data by JustWatch.
+  <!-- app: link=#/packs label="See the Streaming pack" icon=list text="Make collections of what you own that's streaming on Netflix, Disney+, Max and more. Streaming data by JustWatch." -->
 - **What's new after updates.** The first time you open Shelfwise after an update, a window shows what changed, with shortcuts to try the new things. If you skipped versions, it shows them all. Open it again any time from the bottom of Settings.
   <!-- app: icon=spark text="This window. It shows once after each update; reopen it from the bottom of Settings." -->
 - Lists from TMDB, Trakt and MDBList are reused for 10 minutes, so building many collections in a row makes fewer requests.

@@ -216,7 +216,8 @@ def preview(rule: dict, backend: Backend, settings: dict) -> dict:
 def settings_dict() -> dict:
     return {"tmdb_key": db.get_setting("tmdb_key", ""),
             "trakt_client_id": db.get_setting("trakt_client_id", ""),
-            "mdblist_key": db.get_setting("mdblist_key", "")}
+            "mdblist_key": db.get_setting("mdblist_key", ""),
+            "watch_region": db.get_setting("watch_region") or "US"}
 
 
 def run_collection(cid: int, backend: Backend) -> dict:

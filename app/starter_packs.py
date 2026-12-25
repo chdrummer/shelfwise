@@ -88,6 +88,10 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
         ],
     })
 
+    streaming = _streaming_pack(backend, lib, settings, noun, has_tmdb)
+    if streaming:
+        out.append(streaming)
+
     from .seasons import PRESETS
     out.append({
         "id": "seasonal", "title": "Seasonal",
@@ -157,3 +161,44 @@ KOMETA_DEFAULTS = {
     "seasonal": "seasonal", "imdb": "awards", "oscars": "awards", "golden": "awards", "bafta": "awards",
     "cannes": "awards", "sundance": "awards", "emmy": "awards",
 }
+
+
+# The big services, as TMDB names them (matched loosely: names differ a little by country).
+STREAMERS = ["Netflix", "Amazon Prime Video", "Disney Plus", "Max", "Hulu", "Apple TV", "Paramount Plus",
+             "Peacock", "Crunchyroll", "Shudder", "Criterion Channel", "Tubi", "Pluto TV"]
+
+
+def _streaming_pack(backend, lib, settings: dict, noun: str, has_tmdb: bool):
+    region = (settings.get("watch_region") or "US").upper()
+    pack = {"id": "streaming", "title": "Streaming services",
+            "description": f"What you own that's also streaming on each service in {region}. "
+                           "Streaming data by JustWatch.",
+            "needs": None if has_tmdb else "Add a TMDB API key in Settings to use this pack.", "rules": []}
+    if not has_tmdb:
+        pack["rules"] = [_rule(lib, f"On {n}", [{"type": "tmdb", "list": "discover"}]) for n in STREAMERS[:6]]
+        return pack
+    from .sources import external
+    try:
+        if backend.demo:
+            provs = [{"id": i + 1, "name": n} for i, n in enumerate(["Netflix", "Amazon Prime Video", "Disney Plus",
+                                                                     "Max", "Hulu", "Apple TV Plus"])]
+        else:
+            provs = external.watch_providers(settings.get("tmdb_key", ""), lib.type, region)
+    except Exception:
+        return None
+    norm = lambda x: "".join(ch for ch in x.lower() if ch.isalnum())  # noqa: E731
+    picked = []
+    for want in STREAMERS:
+        p = next((p for p in provs if norm(p["name"]).startswith(norm(want))
+                  and "withads" not in norm(p["name"]) and "channel" not in norm(p["name"])[len(norm(want)):]), None)
+        if p and p["id"] not in [x["id"] for x in picked]:
+            picked.append(p)
+    pretty = {"Disney Plus": "Disney+", "Apple TV Plus": "Apple TV+", "Paramount Plus": "Paramount+",
+              "Amazon Prime Video": "Prime Video", "Peacock Premium": "Peacock"}
+    for p in picked:
+        name = pretty.get(p["name"], p["name"])
+        pack["rules"].append(_rule(lib, f"On {name}", [{
+            "type": "tmdb", "list": "discover", "providers": [p["id"]], "provider_names": [name],
+            "region": region, "monetization": ["flatrate", "free", "ads"], "sort": "popularity", "limit": 1000}],
+            sort="source", schedule="daily"))
+    return pack if pack["rules"] else None

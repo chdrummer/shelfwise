@@ -412,14 +412,23 @@ def convert_collection(name: str, col: dict, templates: dict) -> dict:
             limit = int(val) if str(val).isdigit() else 50
             rule["sources"].append({"type": "tmdb", "list": TMDB_CHARTS[k], "limit": limit})
             rule.setdefault("sort", "source")
-        elif k == "tmdb_discover" and isinstance(val, dict) and val.get("with_keywords"):
-            kw = _ids(val["with_keywords"])
-            if kw:
-                rule["sources"].append({"type": "tmdb", "list": "keyword", "id": kw[0],
-                                        "limit": int(val.get("limit", 100))})
-            others = [x for x in val if x not in ("with_keywords", "limit", "sort_by")]
-            if others or len(kw) > 1:
-                notes.append("Only the first keyword of tmdb_discover was used.")
+        elif k == "tmdb_discover":
+            for block in _as_list(val):
+                if not isinstance(block, dict):
+                    continue
+                src = {"type": "tmdb", "list": "discover", "limit": int(block.get("limit") or 100) if str(block.get("limit") or "").isdigit() else 100}
+                params = {str(x): y for x, y in block.items() if x != "limit" and y not in (None, "", [])}
+                if "with_watch_providers" in params:
+                    ids = [p for p in re.split(r"[|,]", str(params.pop("with_watch_providers"))) if p.strip().isdigit()]
+                    src["providers"] = [int(p) for p in ids]
+                    src["region"] = str(params.pop("watch_region", "US")).upper()
+                    kinds = [x for x in re.split(r"[|,]", str(params.pop("with_watch_monetization_types", "flatrate"))) if x]
+                    src["monetization"] = kinds
+                if params:
+                    src["params"] = params
+                rule["sources"].append(src)
+                if "sort_by" in params:
+                    rule.setdefault("sort", "source")
         elif k in ("trakt_list", "trakt_list_details"):
             rule["sources"].extend({"type": "trakt", "url": u} for u in _as_list(val))
         elif k in TRAKT_CHARTS:

@@ -158,6 +158,45 @@ def _lookup_ids(get, kind: str, names: list[str]) -> list[str]:
     return list(dict.fromkeys(ids))
 
 
+WATCH_KINDS = {"flatrate": "Subscription", "free": "Free", "ads": "Free with ads", "rent": "Rent", "buy": "Buy"}
+JUSTWATCH_CREDIT = "Streaming data by JustWatch"
+_providers_memo: dict = {}
+
+
+def watch_providers(key: str, media: str = "movie", region: str = "US") -> list[dict]:
+    """Streaming services TMDB knows in a country, most popular first: [{id, name, logo}]."""
+    m = "tv" if media == "show" else "movie"
+    region = str(region or "US").upper()[:2]
+    hit = _providers_memo.get((m, region))
+    if hit and time.time() - hit[0] < 86400:
+        return hit[1]
+    with _tmdb_client(key) as c:
+        r = c.get(f"/watch/providers/{m}", params={"watch_region": region})
+        if r.status_code == 401:
+            raise SourceError("TMDB rejected the API key. Check it in Settings.")
+        r.raise_for_status()
+        rows = r.json().get("results") or []
+    rows.sort(key=lambda p: ((p.get("display_priorities") or {}).get(region, p.get("display_priority", 999)),
+                             p.get("provider_name", "")))
+    out = [{"id": p["provider_id"], "name": p.get("provider_name", "?"),
+            "logo": f"https://image.tmdb.org/t/p/w92{p['logo_path']}" if p.get("logo_path") else None} for p in rows]
+    _providers_memo[(m, region)] = (time.time(), out)
+    return out
+
+
+def watch_regions(key: str) -> list[dict]:
+    hit = _providers_memo.get("regions")
+    if hit and time.time() - hit[0] < 7 * 86400:
+        return hit[1]
+    with _tmdb_client(key) as c:
+        r = c.get("/watch/providers/regions")
+        r.raise_for_status()
+        rows = sorted(({"code": x["iso_3166_1"], "name": x.get("english_name") or x["iso_3166_1"]}
+                       for x in r.json().get("results") or []), key=lambda x: x["name"])
+    _providers_memo["regions"] = (time.time(), rows)
+    return rows
+
+
 def _discover(get, s: dict, m: str, limit: int) -> list[dict]:
     """TMDB Discover from readable settings: genres, keywords, companies, dates, rating, votes, language."""
     gmap = TMDB_GENRES[m]
@@ -196,6 +235,17 @@ def _discover(get, s: dict, m: str, limit: int) -> list[dict]:
     if s.get("language"):
         params["with_original_language"] = str(s["language"])
     params["sort_by"] = DISCOVER_SORTS.get(s.get("sort") or "popularity", "popularity.desc").format(date=date)
+    # Streaming services (TMDB's watch-provider data comes from JustWatch)
+    providers = [str(int(p)) for p in (s.get("providers") or []) if str(p).isdigit()]
+    if providers:
+        params["with_watch_providers"] = "|".join(providers)
+        params["watch_region"] = str(s.get("region") or "US").upper()[:2]
+        kinds = [k for k in (s.get("monetization") or ["flatrate"]) if k in WATCH_KINDS]
+        params["with_watch_monetization_types"] = "|".join(kinds or ["flatrate"])
+    # Any other TMDB Discover options, as Kometa's tmdb_discover gives them
+    for k, v in (s.get("params") or {}).items():
+        if re.fullmatch(r"[a-z_]+(\.(gte|lte))?", str(k)) and k not in ("page", "api_key", "language"):
+            params[k] = ",".join(map(str, v)) if isinstance(v, list) else str(v).lower() if isinstance(v, bool) else str(v)
     out, page = [], 1
     while len(out) < limit and page <= 100:
         data = get(f"/discover/{m}", page=page, **params)
@@ -530,6 +580,10 @@ def describe(source: dict) -> str:
                 bits.append(", ".join(source["companies"]))
             if source.get("date_from") or source.get("date_to"):
                 bits.append(f"{str(source.get('date_from') or '')[:4]}–{str(source.get('date_to') or '')[:4]}")
+            if source.get("providers"):
+                names = source.get("provider_names") or [f"service {p}" for p in source["providers"]]
+                bits.insert(0, "on " + " or ".join(names[:3]) + ("…" if len(names) > 3 else ""))
+                return "Streaming · " + " · ".join(b for b in bits if b) + f" ({JUSTWATCH_CREDIT})"
             return "TMDB search · " + (" · ".join(b for b in bits if b) or "everything")
         return f"TMDB {k} {source.get('id', '')}".strip()
     if t == "mdblist":
