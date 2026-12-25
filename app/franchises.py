@@ -259,6 +259,8 @@ def apply(backend, lib_key: str, progress=None) -> dict:
         row = db.add_collection(rule)
         names.add(rule["name"].lower())
         added.append(row["id"])
+    if added:
+        rules.push_sort_titles(rules.place_new_at_top(lib_key, added), backend)
     if added and s["build"]:
         rules.run_many(added, backend)
     s_all = db.get_setting("franchises") or {}

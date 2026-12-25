@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -299,6 +300,54 @@ def run_many(ids: list, backend: Backend, workers: Optional[int] = None,
 def position_sort_title(position: int, name: str) -> str:
     """Sort title that puts a collection at a fixed spot above A–Z collections in Plex."""
     return f"!{position:03d} {name}"
+
+
+_ARRANGED = re.compile(r"^!\d{3} ")
+
+
+def place_new_at_top(lib_key: str, new_ids: list) -> list:
+    """New collections go to the top of a library someone has arranged.
+
+    Arrange numbers collections ("!001 Name"); one made later has no number, so Plex would put it
+    below all of them, A–Z. Here new ones take the first places and the arranged ones move down.
+    Saves the new sort titles and returns [(library, name, sort_title)] for collections already in
+    Plex, whose sort titles still need changing there. Libraries never arranged are left A–Z.
+    """
+    new_ids = [int(i) for i in new_ids]
+    rows = [c for c in db.list_collections() if str(c["rule"]["library"]) == str(lib_key)]
+    arranged = [c for c in rows if c["id"] not in new_ids and _ARRANGED.match(c["rule"].get("sort_title") or "")]
+    if not arranged:
+        return []
+    by_id = {c["id"]: c for c in rows}
+    fresh = [by_id[i] for i in new_ids if i in by_id and not by_id[i]["rule"].get("sort_title")]
+    if not fresh:
+        return []
+    arranged.sort(key=lambda c: c["rule"]["sort_title"].lower())
+    changes = []
+    for pos, row in enumerate(fresh + arranged, start=1):
+        rule = dict(row["rule"])
+        title = position_sort_title(pos, rule["name"])
+        if rule.get("sort_title") == title:
+            continue
+        rule["sort_title"], rule["position"] = title, pos
+        db.update_collection(row["id"], rule)
+        if row in arranged and not rule.get("draft") and row.get("last_run"):
+            changes.append((rule["library"], rule["name"], title))
+    return changes
+
+
+def push_sort_titles(changes: list, backend: Backend):
+    """Change sort titles in Plex in the background (a big library can have hundreds)."""
+    if not changes:
+        return
+
+    def run():
+        for lib, name, title in changes:
+            try:
+                backend.set_sort_title(lib, name, title)
+            except Exception as e:  # a failed one keeps its old spot until the next Arrange
+                log.info("Couldn't move %s in Plex: %s", name, e)
+    threading.Thread(target=run, daemon=True, name="sort-titles").start()
 
 
 def _off_season(rule: dict, backend: Backend) -> dict:

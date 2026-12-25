@@ -66,3 +66,25 @@ def test_run_many_builds_in_parallel(monkeypatch):
     assert [o["message"] for o in out] == [f"built {i}" for i in range(9)]
     assert peak[0] == 3
     assert _t.time() - t < 0.6  # 9 builds of 0.1s, three at a time
+
+
+def test_new_collections_go_to_the_top_of_an_arranged_library(client):
+    from app import db, rules
+    libs = client.get("/api/libraries").json()
+    lib = next(l for l in libs if l["type"] == "movie")["key"]
+    mk = lambda n: client.post("/api/collections", json={"rule": {"name": n, "library": lib,
+        "sources": [{"type": "plex", "filters": {}}]}}).json()["id"]
+    a, b, c = mk("Zebra"), mk("Apple"), mk("Mango")
+    # never arranged: left alone (Plex sorts A–Z)
+    assert not db.get_collection(a)["rule"]["sort_title"]
+    client.post(f"/api/libraries/{lib}/order", json={"ids": [c, a, b]})
+    new = mk("Brand New")
+    titles = {db.get_collection(i)["rule"]["name"]: db.get_collection(i)["rule"]["sort_title"] for i in (a, b, c, new)}
+    assert titles == {"Brand New": "!001 Brand New", "Mango": "!002 Mango", "Zebra": "!003 Zebra", "Apple": "!004 Apple"}
+    # several at once (a starter pack) keep their own order at the top
+    r = client.post("/api/collections/bulk", json={"rules": [
+        {"name": "P1", "library": lib, "sources": [{"type": "plex", "filters": {}}]},
+        {"name": "P2", "library": lib, "sources": [{"type": "plex", "filters": {}}]}]}).json()
+    order = sorted((c["rule"]["sort_title"], c["rule"]["name"]) for c in client.get("/api/collections").json()
+                   if c["rule"]["library"] == lib)
+    assert [n for _, n in order] == ["P1", "P2", "Brand New", "Mango", "Zebra", "Apple"]

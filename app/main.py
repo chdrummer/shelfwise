@@ -687,9 +687,13 @@ def create_collection(body: dict = Body(...)):
     if existing:
         raise HTTPException(400, f"You already have a collection called “{rule['name']}” in this library.")
     row = db.add_collection(rule)
+    b = backend(required=bool(body.get("build")))
+    moves = rules.place_new_at_top(rule["library"], [row["id"]])
+    if b is not None:
+        rules.push_sort_titles(moves, b)
     if body.get("build"):
-        row["result"] = rules.run_collection(row["id"], backend())
-    return row
+        row["result"] = rules.run_collection(row["id"], b)
+    return db.get_collection(row["id"]) | ({"result": row["result"]} if "result" in row else {})
 
 
 @app.post("/api/collections/bulk")
@@ -708,8 +712,12 @@ def create_bulk(body: dict = Body(...)):
         have.add((rule["library"], rule["name"].lower()))
         created.append(db.add_collection(rule))
     results = []
+    b = backend(required=bool(body.get("build")))
+    for lib in {row["rule"]["library"] for row in created}:
+        moves = rules.place_new_at_top(lib, [row["id"] for row in created if row["rule"]["library"] == lib])
+        if b is not None:
+            rules.push_sort_titles(moves, b)
     if body.get("build"):
-        b = backend()
         ids = [row["id"] for row in created]
         results = [{"id": cid, **res} for cid, res in zip(ids, rules.run_many(ids, b))]
     return {"created": len(created), "skipped": skipped, "results": results}
