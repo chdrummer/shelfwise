@@ -2,7 +2,7 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-12-24)
 
 - **Update when something new arrives.** Point Radarr and Sonarr's webhook at Shelfwise (Settings shows the URL and steps). When they import a movie or show, Shelfwise waits for Plex to add it, then rebuilds only the collections it belongs in.
   <!-- app: link=#/settings label="Set it up in Settings" icon=refresh text="Radarr and Sonarr tell Shelfwise about each import, and only the collections that title belongs in are rebuilt." -->

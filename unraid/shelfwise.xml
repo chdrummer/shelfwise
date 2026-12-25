@@ -13,6 +13,13 @@
   <WebUI>http://[IP]:[PORT:8765]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/chdrummer/shelfwise/main/unraid/shelfwise.xml</TemplateURL>
   <Changes>
+### 0.2.0 (2026-12-24)
+- Rebuild collections when Radarr or Sonarr imports something
+- Automatic franchise collections, with MediUX poster sets
+- Streaming services (Netflix, Disney+, Max…) as a source, with a starter pack
+- Posters from a TPDb, MediUX or any image link
+- Search and sort the Collections page
+- A "What's new" window after each update
 ### 0.1.0 (2026-12-24)
 - First release. See the full list at https://github.com/chdrummer/shelfwise/blob/main/CHANGELOG.md
   </Changes>
