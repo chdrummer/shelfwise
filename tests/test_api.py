@@ -147,3 +147,17 @@ def test_top_rated_by_decade_and_genre_packs(client):
     assert gen["Top Rated in Horror"]["genre.not"] == "documentary"
     assert "genre.not" not in gen["Top Rated in Documentary"]
     assert gen["Top Rated in Sci-Fi"]["genre"] == "sci-fi" and gen["Top Rated in Sci-Fi"]["votes.gte"] == 10000
+
+
+
+def test_popular_by_genre_pack(client):
+    libs = client.get("/api/libraries").json()
+    lib = next(l for l in libs if l["type"] == "movie")["key"]
+    packs = {p["id"]: p for p in client.get(f"/api/starter-packs/{lib}").json()}
+    rules = {r["name"]: r for r in packs["genres_popular"]["rules"]}
+    assert len(rules) == 21
+    q = rules["Popular in Horror"]["sources"][0]["search"]
+    assert q["sort_by"] == "popularity.asc" and q["genre.not"] == "documentary" and "popularity.gte" not in q
+    assert rules["Popular in Horror"]["limit"] == 250 and rules["Popular in Horror"]["schedule"] == "daily"
+    assert rules["Popular in Western"]["schedule"] == "weekly"
+    assert "genre.not" not in rules["Popular in Documentary"]["sources"][0]["search"]

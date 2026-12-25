@@ -103,6 +103,22 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
         "rules": [genre_rule(k, l) for k, l in sorted(imdb_genres, key=lambda g: (g[0] not in have and g[1].lower() not in have, g[1]))],
     })
 
+    # What's popular in each IMDb genre right now (IMDb's popularity ranking)
+    big_genres = {"action", "comedy", "drama", "horror", "thriller"}
+
+    def popular_rule(key, label):
+        q = {"type": kind, "genre": key, "sort_by": "popularity.asc", "limit": 500}
+        if key != "documentary":
+            q["genre.not"] = "documentary"
+        return _rule(lib, f"Popular in {label}", [{"type": "imdb", "mode": "search", "search": q}],
+                     sort="source", limit=250, schedule="daily" if key in big_genres else "weekly")
+    out.append({
+        "id": "genres_popular", "title": "Popular by genre",
+        "description": f"What's popular on IMDb right now in each genre, like “Popular in Horror”. "
+                       "Changes week to week. No key needed.",
+        "rules": [popular_rule(k, l) for k, l in sorted(imdb_genres, key=lambda g: (g[0] not in have and g[1].lower() not in have, g[1]))],
+    })
+
     genres = [g for g in opts["genres"] if g["count"] >= MIN_ITEMS][:14]
     out.append({
         "id": "genres", "title": "Genres",
@@ -217,7 +233,7 @@ KOMETA_DEFAULTS = {
     "content_rating_mal": "content_ratings", "basic": "essentials", "tmdb": "tmdb", "trakt": "trakt",
     "seasonal": "seasonal", "imdb": "awards", "oscars": "awards", "golden": "awards", "bafta": "awards",
     "cannes": "awards", "sundance": "awards", "emmy": "awards", "year": "years",
-    "decades_top": "decades_top", "genre_top": "genres_top",
+    "decades_top": "decades_top", "genre_top": "genres_top", "genre_popular": "genres_popular",
 }
 
 
