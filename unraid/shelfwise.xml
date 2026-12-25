@@ -13,6 +13,9 @@
   <WebUI>http://[IP]:[PORT:8765]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/chdrummer/shelfwise/main/unraid/shelfwise.xml</TemplateURL>
   <Changes>
+### 0.3.0 (2026-12-25)
+- New starter packs: Top rated by year, by decade and by genre, and Popular by genre (IMDb, no key needed)
+- Fixed: new collections now go to the top of an arranged library instead of A–Z below it
 ### 0.2.0 (2026-12-24)
 - Rebuild collections when Radarr or Sonarr imports something
 - Automatic franchise collections, with MediUX poster sets

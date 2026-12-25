@@ -2,7 +2,7 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-25)
 
 - **Top rated by year, decade and genre, and popular by genre.** Four new starter packs, built on IMDb searches (no key needed):
   “Top Rated of 2025” (1,000+ votes), “Top Rated of the 1980s” (1,000+ votes from the 2000s on, 100+ before), “Top Rated in Horror” for all 21 IMDb genres (rating 5+, 10,000+ votes, documentaries kept to their own) and “Popular in Horror”, what's popular on IMDb in each genre right now.

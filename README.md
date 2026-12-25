@@ -64,7 +64,7 @@ Shelfwise is in **Community Applications**:
 | Tag | What you get |
 | --- | --- |
 | `latest` | The newest release. This is what Community Applications installs. |
-| `0.2.0`, `0.2` | A fixed release, if you never want surprise updates. |
+| `0.3.0`, `0.3` | A fixed release, if you never want surprise updates. |
 | `dev` | Every change as it lands, before it's released. Might be broken. |
 
 Images are at `ghcr.io/chdrummer/shelfwise` for amd64 and arm64. What changed in each release is in the [changelog](CHANGELOG.md) and on the [releases page](https://github.com/chdrummer/shelfwise/releases).
