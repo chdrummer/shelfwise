@@ -115,3 +115,17 @@ def test_build_drafts_in_background(client):
         _t.sleep(0.1)
     assert j["ok"] == 3 and not any(c["rule"]["draft"] for c in client.get("/api/collections").json())
     assert client.post("/api/build-drafts", json={}).status_code == 400
+
+
+def test_top_rated_by_year_pack(client):
+    libs = client.get("/api/libraries").json()
+    lib = next(l for l in libs if l["type"] == "movie")["key"]
+    packs = {p["id"]: p for p in client.get(f"/api/starter-packs/{lib}").json()}
+    rules = packs["years"]["rules"]
+    assert rules and rules[0]["name"].startswith("Top Rated of ")
+    years = [int(r["name"].rsplit(" ", 1)[1]) for r in rules]
+    assert years == sorted(years, reverse=True)
+    q = rules[0]["sources"][0]["search"]
+    y = years[0]
+    assert q["release.after"] == f"{y}-01-01" and q["votes.gte"] == 1000 and q["sort_by"] == "rating.desc"
+    assert rules[0]["limit"] == 250 and rules[0]["sort"] == "source"

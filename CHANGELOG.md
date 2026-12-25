@@ -2,6 +2,11 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
 
+## 0.3.0 (unreleased)
+
+- **Top rated by year.** A new starter pack makes “Top Rated of 2026”, “Top Rated of 2025” and so on, back to 2000: IMDb's highest-rated titles of each year with 1,000+ votes, for the years your library has. No key needed.
+  <!-- app: link=#/packs label="See the pack" icon=list text="“Top Rated of 2025” and friends: IMDb's best of each year, for the years in your library." -->
+
 ## 0.2.0 (2026-12-24)
 
 - **Update when something new arrives.** Point Radarr and Sonarr's webhook at Shelfwise (Settings shows the URL and steps). When they import a movie or show, Shelfwise waits for Plex to add it, then rebuilds only the collections it belongs in.

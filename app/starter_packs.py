@@ -46,6 +46,24 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
                   for d in decades],
     })
 
+    # Top rated of each year, from IMDb (no key needed): like Kometa's "year_top" setups
+    from collections import Counter
+    from datetime import date
+    per_year = Counter(i.year for i in backend.all_items(lib.key) if i.year)
+    this_year = date.today().year
+    years = [y for y in range(this_year, 1999, -1) if per_year.get(y, 0) >= MIN_ITEMS]
+    kind = "movie,tv_movie" if is_movie else "tv_series,tv_mini_series"
+    out.append({
+        "id": "years", "title": "Top rated by year",
+        "description": f"IMDb's highest-rated {noun.lower()} of each year (1,000+ votes), "
+                       "like “Top Rated of 2024”. No key needed.",
+        "rules": [_rule(lib, f"Top Rated of {y}", [{"type": "imdb", "mode": "search", "search": {
+                            "type": kind, "release.after": f"{y}-01-01", "release.before": f"{y}-12-31",
+                            "votes.gte": 1000, "sort_by": "rating.desc", "limit": 500}}],
+                        sort="source", limit=250, schedule="weekly" if y < this_year else "daily")
+                  for y in years],
+    })
+
     genres = [g for g in opts["genres"] if g["count"] >= MIN_ITEMS][:14]
     out.append({
         "id": "genres", "title": "Genres",
@@ -159,7 +177,7 @@ KOMETA_DEFAULTS = {
     "content_rating_us": "content_ratings", "content_rating_uk": "content_ratings",
     "content_rating_mal": "content_ratings", "basic": "essentials", "tmdb": "tmdb", "trakt": "trakt",
     "seasonal": "seasonal", "imdb": "awards", "oscars": "awards", "golden": "awards", "bafta": "awards",
-    "cannes": "awards", "sundance": "awards", "emmy": "awards",
+    "cannes": "awards", "sundance": "awards", "emmy": "awards", "year": "years",
 }
 
 
