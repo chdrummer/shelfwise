@@ -2,6 +2,12 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
 
+## 0.2.1 (unreleased)
+
+- **Taking a collection off Home works.** Unticking the last “Show on” box now takes the collection off that page in Plex; before, it was ignored. The boxes also show where Plex has the collection right now.
+- **One stubborn title no longer stops a build.** If Plex fails on a title, Shelfwise tries again, then carries on with the rest and tells you which title was left.
+- Plex errors are shown as a short sentence instead of an address and a web page.
+
 ## 0.2.0 (2026-12-24)
 
 - **Update when something new arrives.** Point Radarr and Sonarr's webhook at Shelfwise (Settings shows the URL and steps). When they import a movie or show, Shelfwise waits for Plex to add it, then rebuilds only the collections it belongs in.

@@ -114,6 +114,12 @@ class DemoBackend(Backend):
         self._visibility[(str(lib_key), title)] = dict(vis)
         return True
 
+    def get_visibility(self, lib_key, title):
+        if (str(lib_key), title) not in self._collections:
+            return None
+        vis = self._visibility.get((str(lib_key), title), {})
+        return {k: bool(vis.get(k)) for k in ("library", "home", "shared")}
+
     def collection_thumb(self, lib_key, title):
         return None
 

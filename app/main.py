@@ -723,6 +723,23 @@ def get_collection(cid: int):
     return row
 
 
+@app.get("/api/collections/{cid}/visibility")
+def collection_visibility(cid: int):
+    """Where Plex shows this collection right now, or null if it isn't built or Plex can't say."""
+    row = db.get_collection(cid)
+    if not row:
+        raise HTTPException(404, "Not found.")
+    if row["rule"].get("draft"):
+        return None
+    try:
+        return backend().get_visibility(row["rule"]["library"], row["rule"]["name"])
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.warning("Couldn't read where Plex shows %s: %s", row["rule"]["name"], e)
+        return None
+
+
 @app.put("/api/collections/{cid}")
 def update_collection(cid: int, body: dict = Body(...)):
     old = db.get_collection(cid)

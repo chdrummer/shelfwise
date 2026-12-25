@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import logging
+import re
+import time
 import urllib.parse
 from typing import Optional
 
@@ -14,6 +16,34 @@ from .backend import Backend
 from .media import Item, Library, clean_filters, matches
 
 log = logging.getLogger("shelfwise.plex")
+
+RETRY_WAITS = (1, 3, 6)  # seconds between tries when Plex hiccups (it answers 500 now and then in a long run of removals)
+ADD_BATCH = 100         # titles per "add" request, to keep the address short
+GIVE_UP_AFTER = 4       # failures in a row before we stop trying the rest
+
+
+def _is_hiccup(e: Exception) -> bool:
+    """Server errors and dropped connections are worth another try; refusals (4xx) aren't."""
+    if isinstance(e, (requests.ConnectionError, requests.Timeout)):
+        return True
+    return isinstance(e, BadRequest) and bool(re.match(r"\(5\d\d\)", str(e)))
+
+
+def _retry(fn, waits=None):
+    for wait in RETRY_WAITS if waits is None else waits:
+        try:
+            return fn()
+        except Exception as e:
+            if not _is_hiccup(e):
+                raise
+            log.warning("Plex had a problem (%s); trying again in %ss", e, wait)
+            time.sleep(wait)
+    return fn()
+
+
+def _name_some(titles: list) -> str:
+    shown = ", ".join(titles[:3])
+    return f"{shown} and {len(titles) - 3} more" if len(titles) > 3 else shown
 
 
 def _to_item(p) -> Item:
@@ -288,6 +318,7 @@ class PlexBackend(Backend):
         col = self._collection(lib_key, title)
         mode = rule.get("mode", "sync")
         added = removed = 0
+        not_added, not_removed, notes = [], [], []
 
         if col is None:
             if not want:
@@ -298,16 +329,24 @@ class PlexBackend(Backend):
             created = True
         else:
             created = False
-            have = [str(i.ratingKey) for i in col.items()]
-            have_set, want_set = set(have), set(want)
+            # Before the titles, so trouble with one title can't stop it.
+            self._apply_visibility(col, rule, notes)
+            current = col.items()
+            have_set, want_set = {str(i.ratingKey) for i in current}, set(want)
             to_add = [k for k in want if k not in have_set]
-            to_remove = [k for k in have if k not in want_set] if mode == "sync" else []
+            to_remove = [i for i in current if str(i.ratingKey) not in want_set] if mode == "sync" else []
             if to_add:
-                col.addItems(self._fetch(to_add))
-                added = len(to_add)
+                not_added = self._add_titles(col, self._fetch(to_add))
+                added = len(to_add) - len(not_added)
             if to_remove:
-                col.removeItems(self._fetch(to_remove))
-                removed = len(to_remove)
+                not_removed = self._remove_titles(col, to_remove)
+                removed = len(to_remove) - len(not_removed)
+            if not want and to_remove and not not_removed:
+                try:
+                    col.reload()
+                except NotFound:  # Plex drops a collection when its last title goes
+                    return {"status": "empty", "message": "Nothing matches any more, so the collection is gone from Plex.",
+                            "added": 0, "removed": removed, "total": 0}
 
         col.reload()
         if rule.get("summary") and col.summary != rule["summary"]:
@@ -327,19 +366,84 @@ class PlexBackend(Backend):
             except Exception as e:
                 log.warning("Could not set collection mode: %s", e)
 
-        vis = rule.get("visibility") or {}
-        if any(k in vis for k in ("library", "home", "shared")):
-            try:
-                hub = col.visibility()
-                hub.updateVisibility(recommended=vis.get("library"), home=vis.get("home"),
-                                     shared=vis.get("shared"))
-            except Exception as e:  # older servers
-                log.warning("Could not set visibility: %s", e)
+        if created:
+            self._apply_visibility(col, rule, notes)
 
+        if not_added:
+            notes.append(f"Plex wouldn't add {_name_some(not_added)}")
+        if not_removed:
+            notes.append(f"Plex wouldn't remove {_name_some(not_removed)}")
+        if not_added or not_removed:
+            notes.append("it's tried again on the next rebuild")
+        total = len(want) - len(not_added) + len(not_removed)
         verb = "Created" if created else "Updated"
-        return {"status": "ok",
-                "message": f"{verb}: {len(want)} items (+{added} / -{removed})",
-                "added": added, "removed": removed, "total": len(want)}
+        message = f"{verb}: {total} items (+{added} / -{removed})"
+        if notes:
+            message += ". " + "; ".join(notes)
+        # Nothing went through and we stopped trying: that's a failed build, not a stubborn title or two.
+        failed = len(not_added) + len(not_removed) >= GIVE_UP_AFTER and not (added or removed)
+        return {"status": "error" if failed else "ok", "message": message,
+                "added": added, "removed": removed, "total": total}
+
+    def _apply_visibility(self, col, rule: dict, notes: list):
+        vis = rule.get("visibility") or {}
+        if not any(k in vis for k in ("library", "home", "shared")):
+            return
+        try:
+            _retry(lambda: col.visibility().updateVisibility(
+                recommended=vis.get("library"), home=vis.get("home"), shared=vis.get("shared")))
+        except Exception as e:
+            log.warning("Could not set visibility: %s", e)
+            notes.append("Plex didn't accept the “Show on” setting")
+
+    def _add_titles(self, col, objs: list) -> list[str]:
+        """Add titles in batches. Returns the names of any Plex wouldn't take."""
+        failed, in_a_row = [], 0
+        for n in range(0, len(objs), ADD_BATCH):
+            batch = objs[n:n + ADD_BATCH]
+            try:
+                _retry(lambda: col.addItems(batch))
+                in_a_row = 0
+                continue
+            except Exception as e:
+                log.warning("Couldn't add %d titles to %s at once: %s", len(batch), col.title, e)
+            for obj in batch:  # one bad title shouldn't cost the others
+                if in_a_row >= GIVE_UP_AFTER:
+                    failed.append(obj.title)
+                    continue
+                try:
+                    col.addItems([obj])
+                    in_a_row = 0
+                except Exception as e:
+                    log.warning("Couldn't add %s to %s: %s", obj.title, col.title, e)
+                    failed.append(obj.title)
+                    in_a_row += 1
+        return failed
+
+    def _remove_titles(self, col, objs: list) -> list[str]:
+        """Remove titles one by one (Plex has no batch call). Returns the names of any left behind."""
+        failed, in_a_row = [], 0
+        for obj in objs:
+            if in_a_row >= GIVE_UP_AFTER:
+                failed.append(obj)
+                continue
+            try:
+                _retry(lambda: col.removeItems([obj]))
+                in_a_row = 0
+            except NotFound:
+                in_a_row = 0  # already gone
+            except Exception as e:
+                log.warning("Couldn't remove %s from %s: %s", obj.title, col.title, e)
+                failed.append(obj)
+                in_a_row += 1
+        if failed:
+            try:  # Plex sometimes reports an error after doing the work
+                fresh = self.server.fetchItem(col.ratingKey)  # col remembers its old list
+                left = {str(i.ratingKey) for i in fresh.items()}
+                failed = [o for o in failed if str(o.ratingKey) in left]
+            except Exception as e:
+                log.warning("Couldn't re-check %s: %s", col.title, e)
+        return [o.title for o in failed]
 
     def _set_order(self, col, want: list[str]):
         """Put the collection in the order Shelfwise chose (custom sort)."""
@@ -377,6 +481,14 @@ class PlexBackend(Backend):
         col.visibility().updateVisibility(recommended=vis.get("library"), home=vis.get("home"),
                                           shared=vis.get("shared"))
         return True
+
+    def get_visibility(self, lib_key: str, title: str) -> Optional[dict]:
+        col = self._collection(lib_key, title)
+        if col is None:
+            return None
+        hub = col.visibility()
+        return {"library": bool(hub.promotedToRecommended), "home": bool(hub.promotedToOwnHome),
+                "shared": bool(hub.promotedToSharedHome)}
 
     def collection_thumb(self, lib_key: str, title: str) -> Optional[str]:
         col = self._collection(lib_key, title)
