@@ -288,6 +288,7 @@ class PlexBackend(Backend):
         col = self._collection(lib_key, title)
         mode = rule.get("mode", "sync")
         added = removed = 0
+        stuck: list[str] = []
 
         if col is None:
             if not want:
@@ -306,8 +307,7 @@ class PlexBackend(Backend):
                 col.addItems(self._fetch(to_add))
                 added = len(to_add)
             if to_remove:
-                col.removeItems(self._fetch(to_remove))
-                removed = len(to_remove)
+                removed, stuck = self._remove(col, to_remove)
 
         col.reload()
         if rule.get("summary") and col.summary != rule["summary"]:
@@ -337,9 +337,57 @@ class PlexBackend(Backend):
                 log.warning("Could not set visibility: %s", e)
 
         verb = "Created" if created else "Updated"
-        return {"status": "ok",
-                "message": f"{verb}: {len(want)} items (+{added} / -{removed})",
-                "added": added, "removed": removed, "total": len(want)}
+        msg = f"{verb}: {len(want)} items (+{added} / -{removed})"
+        if stuck:
+            n = len(stuck)
+            msg += (f", couldn't remove {n} title{'s' if n > 1 else ''} (Plex refused; "
+                    f"it may have been replaced or be in Plex's trash: {', '.join(stuck[:5])})")
+        return {"status": "ok", "message": msg,
+                "added": added, "removed": removed, "total": len(want), "stuck": stuck}
+
+    def _remove(self, col, keys: list[str]) -> tuple[int, list[str]]:
+        """Remove titles from a collection. If Plex refuses, retry once per title, then skip
+        the ones it still won't remove so one broken entry doesn't fail the whole build."""
+        try:
+            col.removeItems(self._fetch(keys))
+            return len(keys), []
+        except Exception as e:
+            log.warning("Removing %d titles from '%s' failed (%s); trying one at a time", len(keys), col.title, e)
+        removed, stuck = 0, []
+        for k in keys:
+            ok = False
+            for attempt in range(2):
+                try:
+                    current = {str(i.ratingKey) for i in col.items()} if attempt else None
+                    if current is not None and k not in current:
+                        ok = True  # already gone
+                        break
+                    self._remove_one(col, k)
+                    ok = True
+                    break
+                except Exception as e:
+                    last = e
+            if ok:
+                removed += 1
+            else:
+                log.warning("Plex would not remove item %s from '%s': %s", k, col.title, last)
+                stuck.append(self._label(k))
+        return removed, stuck
+
+    def _remove_one(self, col, key: str):
+        """Remove by key straight away, so it works even if Plex can't load the title any more."""
+        r = self.session.delete(f"{self.url}/library/collections/{col.ratingKey}/items/{key}",
+                                headers={"X-Plex-Token": self.token}, timeout=30)
+        r.raise_for_status()
+
+    def _label(self, key: str) -> str:
+        with self._cache_lock:
+            libs = [v[1] for v in self._cache.values()]
+        for items in libs:
+            for i in items:
+                if str(i.key) == key:
+                    return f"{i.title} ({i.year})" if getattr(i, "year", None) else i.title
+        return f"item {key}"
 
     def _set_order(self, col, want: list[str]):
         """Put the collection in the order Shelfwise chose (custom sort)."""
