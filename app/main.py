@@ -912,6 +912,13 @@ def job_status():
     return dict(_job)
 
 
+@app.get("/api/progress")
+def build_progress():
+    """Running builds: {collection id: {pct, step}}."""
+    from . import progress
+    return progress.snapshot()
+
+
 @app.post("/api/run-all")
 def run_all():
     b = backend()

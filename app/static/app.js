@@ -427,6 +427,7 @@ async function viewHome() {
     catch (e) { toast(e.message, true); }
   };
   watchJob(true);
+  pollProgress();
   if ($("#run-all")) $("#run-all").onclick = async (e) => {
     e.target.disabled = true; e.target.innerHTML = '<span class="spinner"></span> Building…';
     try { const r = await api("POST", "/api/run-all"); const bad = r.filter((x) => x.status === "error").length;
@@ -443,8 +444,9 @@ async function viewHome() {
       if (a === "edit") location.hash = `#/edit/${id}`;
       if (a === "run") {
         closeMenus();
-        const over = document.createElement("div"); over.className = "spinner-over"; over.innerHTML = '<span class="spinner"></span>';
-        $(".wall-art", el).appendChild(over);
+        el.dataset.local = "1";
+        buildOverlay(el, { pct: 0, step: "Starting" });
+        pollProgress();
         try { const r = await api("POST", `/api/collections/${id}/run`); toast(r.message, r.status === "error"); }
         catch (err) { toast(err.message, true); }
         viewHome();
@@ -604,6 +606,37 @@ async function watchJob(quiet = false) {
   const pct = j.total ? Math.round((j.done / j.total) * 100) : 0;
   bar.innerHTML = `<div class="job-text"><span class="spinner small-spin"></span> Building ${j.done + 1 > j.total ? j.total : j.done + 1} of ${j.total}${j.current ? `: <b>${esc(j.current)}</b>` : ""}</div><div class="job-track"><i style="width:${pct}%"></i></div>`;
   jobTimer = setTimeout(() => watchJob(), 2000);
+}
+
+// build progress on the cards ------------------------------------------------
+function buildOverlay(card, st) {
+  let over = $(".spinner-over", card);
+  if (!over) {
+    over = document.createElement("div");
+    over.className = "spinner-over";
+    over.innerHTML = `<div class="build-ring" role="progressbar" aria-valuemin="0" aria-valuemax="100"><span class="spinner"></span><b></b></div><span class="build-step"></span>`;
+    $(".wall-art", card).appendChild(over);
+  }
+  const ring = $(".build-ring", over);
+  ring.setAttribute("aria-valuenow", st.pct);
+  $("b", ring).textContent = `${st.pct}%`;
+  $(".build-step", over).textContent = st.step || "";
+  card.dataset.building = "1";
+}
+
+let progTimer = null;
+async function pollProgress() {
+  clearTimeout(progTimer);
+  if (!document.querySelector(".wall-card")) return;  // left the Collections page
+  let p = {};
+  try { p = await api("GET", "/api/progress"); } catch { /* try again next tick */ }
+  $$(".wall-card").forEach((el) => {
+    const st = p[el.dataset.id];
+    if (st) buildOverlay(el, st);
+    else if (el.dataset.building && !el.dataset.local) { $(".spinner-over", el)?.remove(); delete el.dataset.building; }
+  });
+  const busy = Object.keys(p).length || document.querySelector(".wall-card[data-local]");
+  progTimer = setTimeout(pollProgress, busy ? 800 : 5000);
 }
 
 // ---------------------------------------------------------------------------

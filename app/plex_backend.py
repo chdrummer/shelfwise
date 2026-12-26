@@ -9,7 +9,7 @@ import requests
 from plexapi.exceptions import BadRequest, NotFound
 from plexapi.server import PlexServer
 
-from . import config
+from . import config, progress
 from .backend import Backend
 from .media import Item, Library, clean_filters, matches
 
@@ -293,8 +293,11 @@ class PlexBackend(Backend):
         if col is None:
             if not want:
                 return {"status": "empty", "message": "Nothing matched, so no collection was created."}
+            progress.report(35, "Adding titles")
             objs = self._fetch(want)
+            progress.report(50)
             col = sec.createCollection(title, items=objs)
+            progress.report(60)
             added = len(objs)
             created = True
         else:
@@ -304,10 +307,15 @@ class PlexBackend(Backend):
             to_add = [k for k in want if k not in have_set]
             to_remove = [k for k in have if k not in want_set] if mode == "sync" else []
             if to_add:
-                col.addItems(self._fetch(to_add))
+                progress.report(35, "Adding titles")
+                for i in range(0, len(to_add), 200):
+                    col.addItems(self._fetch(to_add[i:i + 200]))
+                    progress.report(0, lo=35, hi=55, done=i + 200, total=len(to_add))
                 added = len(to_add)
             if to_remove:
+                progress.report(55, "Removing titles")
                 removed, stuck = self._remove(col, to_remove)
+            progress.report(60)
 
         col.reload()
         if rule.get("summary") and col.summary != rule["summary"]:
@@ -402,11 +410,14 @@ class PlexBackend(Backend):
             if not moves:
                 return
             log.info("Reordering '%s': moving %d of %d titles", col.title, len(moves), len(want))
-            for key, after in moves:
+            progress.report(62, "Putting titles in order")
+            for n, (key, after) in enumerate(moves, 1):
                 params = {"after": after} if after else {}
                 r = self.session.put(f"{self.url}/library/collections/{col.ratingKey}/items/{key}/move",
                                      params=params, headers={"X-Plex-Token": self.token}, timeout=30)
                 r.raise_for_status()
+                if n % 5 == 0:
+                    progress.report(0, lo=62, hi=88, done=n, total=len(moves))
         except Exception as e:
             log.warning("Could not reorder collection '%s': %s", getattr(col, "title", "?"), e)
 

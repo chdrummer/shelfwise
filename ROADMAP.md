@@ -4,7 +4,7 @@ Ideas for future versions. Nothing here is promised or scheduled.
 
 ## Planned
 
-- **Build progress in the spinner.** While a collection builds, show a percentage inside the spinning circle on its card (for example while titles are matched, added or reordered), not just the spinner.
+- Nothing right now.
 
 ## Maybe later
 

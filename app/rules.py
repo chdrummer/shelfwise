@@ -110,7 +110,9 @@ def resolve(rule: dict, backend: Backend, settings: dict) -> Resolution:
         raise RuleError("That library no longer exists on your Plex server.")
     res = Resolution()
     seen: dict = {}
-    for s in rule["sources"]:
+    from . import progress
+    for si, s in enumerate(rule["sources"]):
+        progress.report(0, "Reading lists", lo=3, hi=28, done=si, total=len(rule["sources"]))
         label = external.describe(s)
         try:
             if s["type"] == "plex":
@@ -247,7 +249,8 @@ def settings_dict() -> dict:
 
 def run_collection(cid: int, backend: Backend) -> dict:
     """Build/update one collection in Plex and record the result."""
-    with _lock_for(cid):
+    from . import progress
+    with _lock_for(cid), progress.building(cid):
         row = db.get_collection(cid)
         if row is None:
             raise RuleError("Collection not found.")
@@ -261,14 +264,18 @@ def run_collection(cid: int, backend: Backend) -> dict:
             if rule["season"]["enabled"] and rule["season"]["pin"]:
                 # in season: pin it to Home screens (and Friends' Home)
                 rule["visibility"] = {**rule["visibility"], "home": True, "shared": True}
+            progress.report(3, "Reading lists")
             res = resolve(rule, backend, settings_dict())
+            progress.report(30, "Updating Plex")
             if res.warnings and not res.items:
                 result = {"status": "error", "message": "; ".join(res.warnings)}
             else:
                 result = backend.apply(rule["library"], rule["name"], res.items, rule)
                 if res.warnings:
                     result["message"] += " (warnings: " + "; ".join(res.warnings) + ")"
+                progress.report(90)
                 if result.get("status") == "ok" and rule["arr"]["add_missing"] and res.missing:
+                    progress.report(90, "Sending to Radarr/Sonarr")
                     from . import arr
                     lib = backend.library(rule["library"])
                     try:
@@ -279,6 +286,7 @@ def run_collection(cid: int, backend: Backend) -> dict:
                     except arr.ArrError as e:
                         result["message"] += f" ({e})"
                 if result.get("status") == "ok":
+                    progress.report(93, "Making the poster")
                     from . import poster_service
                     try:
                         note = poster_service.apply(cid, rule, backend, settings_dict(), res.items)

@@ -19,6 +19,8 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 
 - Fixed: MDBList lists stopped at 1,000 titles (2,000 without an API key). Shelfwise now reads every page of a list, up to 20,000 titles.
 
+- **Build progress on the card.** While a collection builds, its card shows a percentage inside the spinner and what it's doing (reading lists, adding titles, putting them in order, making the poster). Scheduled and Radarr/Sonarr builds show it too.
+
 - **A title Plex won't remove no longer fails the build.** If Plex refuses to take a title out of a collection (usually a movie that was replaced or is in Plex's trash), Shelfwise tries once more, skips it, finishes the rest and names it in the build result.
 
 ## 0.3.0 (2026-12-25)
