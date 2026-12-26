@@ -262,8 +262,11 @@ MDB_API = "https://api.mdblist.com"
 MDB_URL = re.compile(r"https?://(?:www\.)?mdblist\.com/lists/([^/?#]+)/([^/?#]+)")
 
 
-def _mdb_get(path: str, key: str, **params):
-    r = httpx.get(f"{MDB_API}{path}", params={"apikey": key, **params}, headers=UA, timeout=TIMEOUT)
+MDB_PAGE = 1000      # MDBList returns at most 1,000 items per request
+MDB_CEILING = 20000  # safety stop for enormous lists
+
+
+def _mdb_check(r):
     if r.status_code in (401, 403):
         raise SourceError("MDBList says this API key isn't valid. Copy it from mdblist.com/preferences (API Access).")
     if r.status_code == 429:
@@ -271,7 +274,45 @@ def _mdb_get(path: str, key: str, **params):
     if r.status_code == 404:
         raise SourceError("MDBList couldn't find that list (is it public?).")
     r.raise_for_status()
+
+
+def _mdb_get(path: str, key: str, **params):
+    r = httpx.get(f"{MDB_API}{path}", params={"apikey": key, **params}, headers=UA, timeout=TIMEOUT)
+    _mdb_check(r)
     return r.json()
+
+
+def _mdb_raw_count(data) -> int:
+    if isinstance(data, dict):
+        if isinstance(data.get("items"), list):
+            return len(data["items"])
+        return len(data.get("movies") or []) + len(data.get("shows") or [])
+    return len(data or [])
+
+
+def _mdb_pages(fetch, media: str, want: int) -> list[dict]:
+    """Read a list page by page until MDBList says there's no more (or we have enough).
+
+    fetch(offset, cursor) returns (json, headers)."""
+    out, offset, seen = [], 0, set()
+    while True:
+        data, headers = fetch(offset, None)
+        n = _mdb_raw_count(data)
+        rows = _mdb_rows(data, media)
+        keys = {(r["tmdb"], r["imdb"], r["tvdb"], r["title"]) for r in rows}
+        if offset and keys and keys <= seen:
+            return out  # MDBList sent the same page again: stop rather than loop
+        seen |= keys
+        out.extend(rows)
+        offset += n
+        pag = data.get("pagination") if isinstance(data, dict) and isinstance(data.get("pagination"), dict) else {}
+        more = pag.get("has_more")
+        if more is None and headers.get("x-has-more") is not None:
+            more = str(headers.get("x-has-more")).lower() == "true"
+        if more is None:
+            more = n >= MDB_PAGE  # no signal: a full page means there may be more
+        if not n or not more or len(out) >= want or offset >= MDB_CEILING:
+            return out
 
 
 def _mdb_rows(data, media: str) -> list[dict]:
@@ -306,18 +347,27 @@ def mdblist(source: dict, media: str, key: str = "") -> list[dict]:
     list_id = str(source.get("list_id") or "").strip()
     if not m and not list_id:
         raise SourceError("Paste an MDBList list link like https://mdblist.com/lists/user/list-name")
+    limit = source.get("limit")
+    want = min(int(limit), MDB_CEILING) if limit else MDB_CEILING
     if key:
         path = f"/lists/{m.group(1)}/{m.group(2)}/items" if m else f"/lists/{int(list_id)}/items"
-        out = _mdb_rows(_mdb_get(path, key, unified="true"), media)
+
+        def fetch(offset, cursor):
+            params = {"apikey": key, "unified": "true", "limit": MDB_PAGE, "offset": offset}
+            r = httpx.get(f"{MDB_API}{path}", params=params, headers=UA, timeout=TIMEOUT)
+            _mdb_check(r)
+            return r.json(), r.headers
     else:
-        r = httpx.get(m.group(0) + "/json", headers=UA, timeout=TIMEOUT, follow_redirects=True)
-        if r.status_code == 404:
-            raise SourceError("MDBList couldn't find that list (is it public?).")
-        if r.status_code in (401, 403):
-            raise SourceError("MDBList wants an API key for this. Add one in Settings.")
-        r.raise_for_status()
-        out = _mdb_rows(r.json(), media)
-    limit = source.get("limit")
+        def fetch(offset, cursor):
+            r = httpx.get(m.group(0) + "/json", params={"limit": MDB_PAGE, "offset": offset}, headers=UA,
+                          timeout=TIMEOUT, follow_redirects=True)
+            if r.status_code == 404:
+                raise SourceError("MDBList couldn't find that list (is it public?).")
+            if r.status_code in (401, 403):
+                raise SourceError("MDBList wants an API key for this. Add one in Settings.")
+            r.raise_for_status()
+            return r.json(), {}  # the public feed gives no paging signal: a short page means the end
+    out = _mdb_pages(fetch, media, want)
     return out[: int(limit)] if limit else out
 
 
