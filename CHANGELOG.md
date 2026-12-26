@@ -2,6 +2,11 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
 
+## 0.3.1 (unreleased)
+
+- **Logs you can keep and send.** Shelfwise now also saves its log in `appdata/shelfwise/logs` (about 5 MB at most), so it survives updates. Settings has a Download logs button. Keys, tokens and the webhook URL's secret are blanked out, in the file and in Unraid's log, so a log can go straight into a bug report.
+  <!-- app: link=#/settings label="Find it in Settings" icon=backup title="Logs you can download" text="The log is now saved in appdata and survives updates. Download it from Settings, with keys and tokens blanked out." -->
+
 ## 0.3.0 (2026-12-25)
 
 - **Top rated by year, decade and genre, and popular by genre.** Four new starter packs, built on IMDb searches (no key needed):

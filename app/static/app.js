@@ -1982,6 +1982,9 @@ async function viewSettings() {
       ${runs.length ? `<table class="runs">${runs.map((r) => `<tr><td class="muted" style="white-space:nowrap">${ago(r.started)}</td><td>${esc(r.name)}</td>
         <td class="status-line ${r.status}">${esc(r.message)}</td></tr>`).join("")}</table>` : '<p class="muted">Nothing built yet.</p>'}
     </div>
+    <div class="card row" style="gap:14px;flex-wrap:wrap;align-items:center"><div style="flex:1;min-width:240px"><h3 style="margin:0">Logs</h3>
+      <p class="small muted" style="margin:2px 0 0">Kept in <code>appdata/${esc(APP().toLowerCase())}/logs</code> (about 5 MB at most, older lines roll off). Keys and tokens are blanked out, so you can attach it to a bug report as it is.</p></div>
+      <a class="btn" href="/api/logs" download>Download logs</a></div>
     <div class="card stack"><h3>Backup &amp; restore</h3>
       <p class="small muted" style="margin:0">Save all your collections (and settings) to one file. Restore it here or on a new server: libraries are matched by name.</p>
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">

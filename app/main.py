@@ -27,6 +27,8 @@ from .sources.external import TMDB_LISTS, TRAKT_CHARTS, TRAKT_PERSONAL
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("shelfwise")
+from . import logs as log_files  # noqa: E402  (after basicConfig, so the file log joins it)
+log_files.setup()
 
 STATIC = Path(__file__).parent / "static"
 
@@ -303,6 +305,14 @@ def test_settings(body: dict = Body(...)):
         return {"ok": True, "message": external.test_service(service, key)}
     except external.SourceError as e:
         return {"ok": False, "message": str(e)}
+
+
+@app.get("/api/logs")
+def download_logs():
+    """The saved log (about 5 MB at most), with keys and tokens blanked out."""
+    name = time.strftime("shelfwise-log-%Y-%m-%d.txt")
+    return Response(log_files.bundle(), media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 # ---------------------------------------------------------------------------
@@ -1162,6 +1172,7 @@ def startup():
         _scheduler.add_job(scheduled_tick, "interval", minutes=15, id="tick", max_instances=1,
                            coalesce=True)
         _scheduler.start()
+        log_files.setup()  # uvicorn's own loggers exist by now
         from . import webhooks
         webhooks.start(lambda: backend(required=False))
         log.info("Shelfwise %s started (config: %s)", config.VERSION, config.CONFIG_DIR)

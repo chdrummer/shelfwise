@@ -23,6 +23,7 @@
 - **Arrange.** Drag collections into the order you want (arrows on phones). Shelfwise sets the sort titles in Plex for you.
 - **Automatic franchises.** One collection for every TMDB franchise you own enough movies from, kept up to date by itself.
 - **Updates when something new arrives.** Radarr and Sonarr can tell Shelfwise about each import, and only the collections that title belongs in are rebuilt.
+- **Logs that survive updates.** Saved in `appdata/shelfwise/logs`, downloadable from Settings with keys and tokens blanked out.
 - **Backup & restore.** Download every collection (and optionally your settings and keys) as one file, or save backups to `appdata/shelfwise/backups`, by hand or automatically every day or week (keeping the last 10, or as many as you like). Restore on the same or a new server; libraries are matched by name.
 - **Keeps itself up to date.** Each collection rebuilds every 6 hours, daily, weekly or only when you click Build.
 - **Unraid-first.** One container, one port, one appdata folder, PUID/PGID 99/100 by default.
