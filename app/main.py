@@ -20,7 +20,7 @@ from .sources import external
 from .sources import imdb as imdb_source
 
 from . import schedule as schedule_mod
-from . import config, db, kometa_import, plex_auth, poster_service, posters, rules, seasons, starter_packs
+from . import batch, config, db, kometa_import, plex_auth, poster_service, posters, rules, seasons, starter_packs
 from .backend import Backend
 from .demo_backend import DemoBackend
 from .media import FILTER_KEYS, SORTS
@@ -735,6 +735,8 @@ def create_collection(body: dict = Body(...)):
 
 @app.post("/api/collections/bulk")
 def create_bulk(body: dict = Body(...)):
+    """Add several collections. With build, builds them too: background=true returns right away (poll /api/job)."""
+    b = backend(required=bool(body.get("build")))  # before saving anything, so an error leaves nothing half done
     created, skipped = [], []
     have = {(c["rule"]["library"], c["rule"]["name"].lower()) for c in db.list_collections()}
     for r in body.get("rules", []):
@@ -748,16 +750,19 @@ def create_bulk(body: dict = Body(...)):
             continue
         have.add((rule["library"], rule["name"].lower()))
         created.append(db.add_collection(rule))
-    results = []
-    b = backend(required=bool(body.get("build")))
+    results, job = [], None
     for lib in {row["rule"]["library"] for row in created}:
         moves = rules.place_new_at_top(lib, [row["id"] for row in created if row["rule"]["library"] == lib])
         if b is not None:
             rules.push_sort_titles(moves, b)
     if body.get("build"):
         ids = [row["id"] for row in created]
-        results = [{"id": cid, **res} for cid, res in zip(ids, rules.run_many(ids, b))]
-    return {"created": len(created), "skipped": skipped, "results": results}
+        if body.get("background"):
+            job = batch.start(ids, b)
+        else:
+            results = [{"id": cid, **res} for cid, res in zip(ids, rules.run_many(ids, b))]
+    return {"created": len(created), "skipped": skipped, "results": results, "job": job,
+            "collections": [{"id": row["id"], "name": row["rule"]["name"]} for row in created]}
 
 
 @app.get("/api/collections/{cid}")
@@ -866,10 +871,6 @@ def set_order(lib_key: str, body: dict = Body(...)):
     return {"applied": applied, "waiting": waiting, "failed": failed}
 
 
-_job: dict = {"running": False, "done": 0, "total": 0, "current": None, "ok": 0, "errors": 0, "finished": None}
-_job_lock = threading.Lock()
-
-
 @app.post("/api/build-drafts")
 def build_drafts(body: dict = Body(default={})):
     """Build drafts in the background (an import can bring in hundreds). Poll /api/job for progress."""
@@ -878,49 +879,12 @@ def build_drafts(body: dict = Body(default={})):
            if c["rule"].get("draft") and (not lib or c["rule"]["library"] == lib)]
     if not ids:
         raise HTTPException(400, "There are no drafts to build.")
-    b = backend()
-    with _job_lock:
-        if _job["running"]:
-            raise HTTPException(409, "A batch build is already running.")
-        _job.update(running=True, done=0, total=len(ids), current=None, ok=0, errors=0, finished=None)
-
-    active: dict = {}
-    names = {c["id"]: c["rule"]["name"] for c in db.list_collections()}
-
-    def show():
-        _job["current"] = " · ".join(active.values()) or None
-
-    def started(cid):
-        with _job_lock:
-            active[cid] = names.get(cid, f"#{cid}")
-            show()
-
-    def finished(cid, res):
-        with _job_lock:
-            active.pop(cid, None)
-            _job["errors" if res.get("status") == "error" else "ok"] += 1
-            _job["done"] += 1
-            show()
-
-    def run():
-        try:
-            todo = []
-            for cid in ids:
-                row = db.get_collection(cid)
-                if row and row["rule"].get("draft"):
-                    todo.append(cid)
-                else:
-                    _job["done"] += 1
-            rules.run_many(todo, b, on_start=started, on_done=finished)
-        finally:
-            _job.update(running=False, current=None, finished=time.time())
-    threading.Thread(target=run, daemon=True).start()
-    return dict(_job)
+    return batch.start(ids, backend(), drafts_only=True)
 
 
 @app.get("/api/job")
 def job_status():
-    return dict(_job)
+    return batch.status()
 
 
 @app.get("/api/progress")

@@ -428,10 +428,10 @@ async function viewHome() {
     const withArr = mine.filter((c) => c.rule.draft && c.rule.arr && c.rule.arr.add_missing).length;
     const ok = await confirmBox(`Build ${counts.draft} drafts?`, `They'll be built one after another in the background${counts.draft > 20 ? ", which can take a while" : ""}. You can keep using the app.${withArr ? ` ${withArr} of them also send missing titles to Radarr/Sonarr.` : ""}`, "Build them");
     if (!ok) return;
-    try { await api("POST", "/api/build-drafts", { library: S.lib }); watchJob(); }
+    try { await api("POST", "/api/build-drafts", { library: S.lib }); jobSeen = true; watchJob(); }
     catch (e) { toast(e.message, true); }
   };
-  watchJob(true);
+  watchJob();
   pollProgress();
   if ($("#run-all")) $("#run-all").onclick = async (e) => {
     e.target.disabled = true; e.target.innerHTML = '<span class="spinner"></span> Building…';
@@ -589,28 +589,58 @@ async function peekRule(rule) {
 // ---------------------------------------------------------------------------
 // background batch builds
 // ---------------------------------------------------------------------------
-let jobTimer = null;
-async function watchJob(quiet = false) {
+let jobTimer = null, jobSeen = false;
+async function watchJob() {
   clearTimeout(jobTimer);
   let j;
-  try { j = await api("GET", "/api/job"); } catch (_) { return; }
+  try { j = await api("GET", "/api/job"); }
+  catch (_) { if (jobSeen) jobTimer = setTimeout(watchJob, 3000); return; }  // try again: it's still building
   let bar = $("#job-bar");
   if (!j.running) {
-    if (bar) {
-      bar.remove();
-      toast(`Built ${j.ok} collection${j.ok === 1 ? "" : "s"}${j.errors ? `, ${j.errors} had problems (see Settings › Recent builds)` : ""}`, !!j.errors);
-      if (location.hash === "" || location.hash === "#/") viewHome();
-    }
+    bar?.remove();
+    if (!jobSeen) return;
+    jobSeen = false;
+    toast(`Built ${j.ok} collection${j.ok === 1 ? "" : "s"}${j.errors ? `, ${j.errors} had problems (see Settings › Recent builds)` : ""}`, !!j.errors);
+    if (onHome()) viewHome();
+    else if ($("#pack-job")) packsProgress(j);
     return;
   }
-  if (!bar) {
-    bar = document.createElement("div");
-    bar.id = "job-bar";
-    document.body.appendChild(bar);
+  jobSeen = true;
+  const html = `<div class="job-text"><span class="spinner small-spin"></span> Building ${Math.min(j.done + 1, j.total)} of ${j.total}${j.current ? `: <b>${esc(j.current)}</b>` : ""}</div>
+    <div class="job-track" role="progressbar" aria-label="Building collections" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${j.pct}"><i style="width:${j.pct}%"></i></div>`;
+  if ($("#pack-job")) {  // the starter packs page shows it in its own bar
+    bar?.remove();
+    packsProgress(j, html);
+  } else {
+    if (!bar) {
+      bar = document.createElement("div");
+      bar.id = "job-bar";
+      document.body.appendChild(bar);
+    }
+    bar.innerHTML = html;
   }
-  const pct = j.total ? Math.round((j.done / j.total) * 100) : 0;
-  bar.innerHTML = `<div class="job-text"><span class="spinner small-spin"></span> Building ${j.done + 1 > j.total ? j.total : j.done + 1} of ${j.total}${j.current ? `: <b>${esc(j.current)}</b>` : ""}</div><div class="job-track"><i style="width:${pct}%"></i></div>`;
-  jobTimer = setTimeout(() => watchJob(), 2000);
+  jobTimer = setTimeout(watchJob, 1000);
+}
+
+/* Starter packs page: a state next to each collection, and the total in the bottom bar. */
+function packsProgress(j, html = "") {
+  const box = $("#pack-job");
+  box.innerHTML = html; box.hidden = !html;
+  const waiting = new Set((j.waiting || []).map(String));
+  $$(".pack-item[data-cid]").forEach((el) => {
+    const id = el.dataset.cid, on = j.active[id], res = j.results[id];
+    if (!on && !waiting.has(id) && !res) return;
+    const st = $("[data-st]", el);
+    el.classList.toggle("building", !!on);
+    st.title = on ? on.step : res ? res.message : "";
+    st.innerHTML = on ? `<span class="spinner small-spin"></span> ${on.pct}%`
+      : waiting.has(id) ? '<span class="badge">waiting</span>'
+      : res.status === "error" ? '<span class="badge bad">problem</span>'
+      : res.status === "empty" ? '<span class="badge warn">empty</span>'
+      : '<span class="badge good">built</span>';
+  });
+  // All done, and nothing else ticked: on to the Collections page, as before
+  if (!j.running && box.dataset.leave && !$$("[data-r]:checked").length) location.hash = "#/";
 }
 
 // build progress on the cards ------------------------------------------------
@@ -1694,7 +1724,7 @@ async function viewArrange() {
 async function viewPacks() {
   app.innerHTML = `<div class="loading"><span class="spinner"></span></div>`;
   const [packs, cols] = await Promise.all([api("GET", `/api/starter-packs/${S.lib}`), api("GET", "/api/collections")]);
-  const have = new Set(cols.filter((c) => c.rule.library === S.lib).map((c) => c.rule.name.toLowerCase()));
+  const have = new Map(cols.filter((c) => c.rule.library === S.lib).map((c) => [c.rule.name.toLowerCase(), c.id]));
   const def = await defaultPoster();
   const packDef = S.defPosterSet ? def : { style: "mosaic", color: "auto", font: "bold" };  // never set: packs keep Mosaic
   const libName = S.libs.find((l) => l.key === S.lib)?.title || "";
@@ -1706,10 +1736,10 @@ async function viewPacks() {
         ${p.needs ? `<span class="badge warn">${esc(p.needs)}</span> <a class="small" href="#/settings/lists">Settings</a>` : `<label class="check small"><input type="checkbox" data-all> Select all</label>`}</div>
       <div class="pack-items">${p.rules.map((r, ri) => {
         const exists = have.has(r.name.toLowerCase());
-        return `<div class="pack-item"><label class="check ${exists ? "exists" : ""}"><input type="checkbox" data-r="${ri}" ${exists || p.needs ? "disabled" : ""}> ${esc(r.name)}${exists ? ' <span class="badge">added</span>' : ""}</label>
+        return `<div class="pack-item" data-name="${esc(r.name.toLowerCase())}" ${exists ? `data-cid="${have.get(r.name.toLowerCase())}"` : ""}><label class="check ${exists ? "exists" : ""}"><input type="checkbox" data-r="${ri}" ${exists || p.needs ? "disabled" : ""}> ${esc(r.name)}</label><span class="pack-state small" data-st>${exists ? '<span class="badge">added</span>' : ""}</span>
           ${p.needs ? "" : `<button class="ghost peek" data-peek="${ri}">peek</button>`}</div>`;
       }).join("")}</div></div>`).join("")}
-    <div class="bottom-bar"><span id="sel-count" class="muted">Nothing selected</span><span class="spacer"></span>
+    <div class="bottom-bar"><div id="pack-job" hidden></div><span id="sel-count" class="muted">Nothing selected</span><span class="spacer"></span>
       <label class="field" style="display:flex;align-items:center;gap:8px;margin:0"><span style="margin:0">Posters</span>
         <select id="pack-poster" style="width:auto">${[["none", "Leave as is"], ["mosaic", "Mosaic"], ["spotlight", "Spotlight"], ["title", "Title card"]].map(([v, l]) => `<option value="${v}" ${v === packDef.style ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="check"><input type="checkbox" id="build-now" checked> Build them in Plex now</label>
@@ -1728,18 +1758,37 @@ async function viewPacks() {
     $$("[data-r]", el).forEach((c) => (c.onchange = update));
     $$("[data-peek]", el).forEach((b) => (b.onclick = () => peekRule(p.rules[b.dataset.peek])));
   });
+  watchJob();  // a batch may already be building
   $("#add-packs").onclick = async (e) => {
     const chosen = [];
     $$(".pack").forEach((el) => $$("[data-r]:checked", el).forEach((c) => chosen.push(packs[el.dataset.pack].rules[c.dataset.r])));
     const build = $("#build-now").checked;
     const ps = $("#pack-poster").value;
     chosen.forEach((r) => (r.poster = ps === packDef.style ? clone(packDef) : { style: ps, color: "auto", font: "bold" }));
-    e.target.disabled = true; e.target.innerHTML = `<span class="spinner"></span> ${build ? "Building…" : "Adding…"}`;
+    e.target.disabled = true; e.target.innerHTML = '<span class="spinner"></span> Adding…';
     try {
-      const r = await api("POST", "/api/collections/bulk", { rules: chosen, build });
-      const bad = r.results.filter((x) => x.status === "error").length;
-      toast(`Added ${r.created} collection${r.created === 1 ? "" : "s"}${bad ? `, ${bad} had problems` : ""}`, !!bad);
-      if (e.target.isConnected) location.hash = "#/";  // still on this page
+      const r = await api("POST", "/api/collections/bulk", { rules: chosen, build, background: true });
+      if (!r.job) {
+        toast(`Added ${r.created} collection${r.created === 1 ? "" : "s"}`);
+        if (e.target.isConnected) location.hash = "#/";  // still on this page
+        return;
+      }
+      jobSeen = true;
+      if (e.target.isConnected) {
+        const ids = new Map(r.collections.map((c) => [c.name.toLowerCase(), c.id]));
+        $$(".pack-item").forEach((el) => {
+          if (!ids.has(el.dataset.name)) return;
+          el.dataset.cid = ids.get(el.dataset.name);
+          const box = $("[data-r]", el);
+          box.checked = false; box.disabled = true;
+          $("label", el).classList.add("exists");
+          $("[data-st]", el).innerHTML = '<span class="badge">waiting</span>';
+        });
+        $$("[data-all]").forEach((c) => (c.checked = false));
+        $("#pack-job").dataset.leave = "1";
+        update();
+      }
+      watchJob();
     } catch (err) { toast(err.message, true); if (e.target.isConnected) update(); }
   };
 }

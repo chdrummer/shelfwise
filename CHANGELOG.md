@@ -6,6 +6,8 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 
 - **Titles you delete from Radarr or Sonarr stay deleted.** Shelfwise remembers what it has sent or found there, and doesn't send a title again after you remove it. It also skips anything on Radarr's or Sonarr's own exclusion list. To send one again, tick “Also send ones I've deleted” when you press Send in a preview, or use “Forget them” in Settings › Radarr & Sonarr.
   <!-- app: link=#/settings/arr label="See it in Settings" icon=refresh title="Deleted titles stay deleted" text="Titles you delete from Radarr or Sonarr aren't sent again by the next build." -->
+- **Progress on the starter packs page.** When you add and build starter packs, each one shows whether it's waiting, how far along it is, and whether it was built. A bar at the bottom shows the total. The builds run in the background, so you can leave the page or add more while they run.
+  <!-- app: link=#/packs label="Browse starter packs" icon=spark title="Progress for starter packs" text="See each starter pack collection build, with a percentage next to it and a bar for the total." -->
 
 ## 0.3.1 (2026-12-26)
 

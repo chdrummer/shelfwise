@@ -168,6 +168,9 @@ details.more[open] summary { margin-bottom: 10px; }
 .pack-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px 14px; margin-top: 12px; }
 .pack-items .check { padding: 4px 0; }
 .pack-items .check.exists { opacity: .45; }
+.pack-item.building .check.exists { opacity: 1; }
+.pack-state { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+#pack-job { flex: 1 0 100%; min-width: 0; }
 .peek { font-size: .78rem; padding: 2px 8px; margin-left: auto; }
 .pack-item { display: flex; align-items: center; gap: 6px; }
 .bottom-bar { position: sticky; bottom: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius);
