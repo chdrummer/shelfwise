@@ -4,7 +4,7 @@ Ideas for future versions. Nothing here is promised or scheduled.
 
 ## Planned
 
-- Nothing right now.
+- **Plex smart collections.** Let Shelfwise create Plex smart collections, where Plex runs the filter itself and updates the collection live, including episode collections like "Recently aired episodes" (episode air date in the last 14 days, leaving out episodes dated in the future). Smart collections are filter-only, so list sources (TMDB, Trakt, MDBList…), generated posters and custom order wouldn't apply to them.
 
 ## Maybe later
 
