@@ -15,6 +15,8 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 - **Pick when builds run.** Settings has a new Schedule section. Daily builds run at the time you choose (4:00 AM unless you change it), weekly ones on the day you pick, and "every 6 hours" lines up with that time. If the server was off, it catches up once when it's back. It uses the container's `TZ` time zone, and shows the container's clock so you can check it. Before, "every day" meant 24 hours after the last build, so the time drifted.
   <!-- app: link=#/settings/schedule label="Set a build time" icon=refresh text="Choose the time of day your collections build, in Settings > Schedule." -->
 
+- Fixed: a collection set to Random order kept the same shuffle all day, so building it again changed nothing. Random collections now get a new shuffle every time they build (and a new set of titles, if they have a maximum). Other orders are unchanged.
+
 - Fixed: collections over 300 titles kept Plex's own order (oldest first) instead of the order you chose. Shelfwise now orders collections of any size, and only moves the titles that are out of place, so later builds are quick.
 
 - Fixed: MDBList lists stopped at 1,000 titles (2,000 without an API key). Shelfwise now reads every page of a list, up to 20,000 titles.

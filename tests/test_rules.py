@@ -88,3 +88,25 @@ def test_new_collections_go_to_the_top_of_an_arranged_library(client):
     order = sorted((c["rule"]["sort_title"], c["rule"]["name"]) for c in client.get("/api/collections").json()
                    if c["rule"]["library"] == lib)
     assert [n for _, n in order] == ["P1", "P2", "Brand New", "Mango", "Zebra", "Apple"]
+
+
+def test_random_order_reshuffles_every_build(client):
+    from app import main, rules
+    rule = {"name": "Shuffle", "library": "1", "sources": [{"type": "plex", "filters": {"decade": 1980}}],
+            "sort": "random"}
+    cid = client.post("/api/collections", json={"rule": rule}).json()["id"]
+    b = main.backend()
+    orders = []
+    for _ in range(3):
+        rules.run_collection(cid, b)
+        col = next(c for c in b.plex_collections("1") if c["title"] == "Shuffle")
+        orders.append(tuple(col.get("keys") or col.get("items") or []))
+    # previews stay the same all day
+    p1 = rules.resolve(rules.normalize(rule), b, rules.settings_dict())
+    p2 = rules.resolve(rules.normalize(rule), b, rules.settings_dict())
+    assert [i.key for i in p1.items] == [i.key for i in p2.items]
+    # builds get new shuffles
+    s1 = rules.resolve(rules.normalize(rule), b, rules.settings_dict(), seed="a")
+    s2 = rules.resolve(rules.normalize(rule), b, rules.settings_dict(), seed="b")
+    assert [i.key for i in s1.items] != [i.key for i in s2.items]
+    assert sorted(i.key for i in s1.items) == sorted(i.key for i in s2.items)

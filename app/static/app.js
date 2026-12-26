@@ -1270,6 +1270,7 @@ async function viewEditor(id, params) {
             <label class="field"><span>Order</span><select id="f-sort">${Object.entries(m.sorts).map(([k, v]) => `<option value="${k}" ${rule.sort === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
             <label class="field"><span>Maximum items</span><input type="number" min="0" id="f-limit" value="${rule.limit || ""}" placeholder="No limit"></label>
           </div>
+          <p class="small muted ${rule.sort === "random" ? "" : "hidden"}" id="random-note" style="margin:0">Shuffled again every time it builds, including each scheduled build. With a maximum, a different set of titles is picked each time too. The preview shows one example shuffle.</p>
           <label class="field"><span>When the source changes</span><select id="f-mode">
             <option value="sync" ${rule.mode === "sync" ? "selected" : ""}>Keep it in sync (add and remove items)</option>
             <option value="append" ${rule.mode === "append" ? "selected" : ""}>Only add new items, never remove</option></select></label>
@@ -1433,7 +1434,7 @@ async function viewEditor(id, params) {
     rule.sources.forEach((s) => { if (s.type === "items") { s.keys = []; s.titles = {}; } });
     renderSources(); renderPostFilters(); changed();
   };
-  $("#f-sort").onchange = (e) => { rule.sort = e.target.value; changed(); };
+  $("#f-sort").onchange = (e) => { rule.sort = e.target.value; $("#random-note").classList.toggle("hidden", rule.sort !== "random"); changed(); };
   $("#f-limit").oninput = (e) => { rule.limit = parseInt(e.target.value, 10) || null; changed(); };
   $("#f-mode").onchange = (e) => { rule.mode = e.target.value; changed(); };
   $("#f-summary").oninput = (e) => (rule.summary = e.target.value);

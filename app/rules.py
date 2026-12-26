@@ -103,7 +103,8 @@ class Resolution:
     sources: list = field(default_factory=list)     # per-source summary
 
 
-def resolve(rule: dict, backend: Backend, settings: dict) -> Resolution:
+def resolve(rule: dict, backend: Backend, settings: dict, seed: Optional[str] = None) -> Resolution:
+    """seed: what a Random sort shuffles with. Builds pass a new one each time; previews use today's."""
     rule = normalize(rule)
     lib = backend.library(rule["library"])
     if lib is None:
@@ -157,7 +158,7 @@ def resolve(rule: dict, backend: Backend, settings: dict) -> Resolution:
     items = list(seen.values())
     if rule["filters"]:
         items = [i for i in items if matches(i, rule["filters"])]
-    items = sort_items(items, rule["sort"], seed=rule["name"])
+    items = sort_items(items, rule["sort"], seed=seed or rule["name"], fresh=seed is not None)
     if rule["limit"]:
         items = items[: rule["limit"]]
     res.items = items
@@ -265,7 +266,8 @@ def run_collection(cid: int, backend: Backend) -> dict:
                 # in season: pin it to Home screens (and Friends' Home)
                 rule["visibility"] = {**rule["visibility"], "home": True, "shared": True}
             progress.report(3, "Reading lists")
-            res = resolve(rule, backend, settings_dict())
+            # Random order: a new shuffle every build, not one per day
+            res = resolve(rule, backend, settings_dict(), seed=f"{rule['name']}-{time.time_ns()}")
             progress.report(30, "Updating Plex")
             if res.warnings and not res.items:
                 result = {"status": "error", "message": "; ".join(res.warnings)}

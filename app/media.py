@@ -138,7 +138,7 @@ def matches(item: Item, f: dict, now: Optional[float] = None) -> bool:
     return True
 
 
-def sort_items(items: list, sort: Optional[str], seed: Optional[str] = None) -> list:
+def sort_items(items: list, sort: Optional[str], seed: Optional[str] = None, fresh: bool = False) -> list:
     if not sort or sort == "source":
         return list(items)
     if sort == "title":
@@ -156,7 +156,7 @@ def sort_items(items: list, sort: Optional[str], seed: Optional[str] = None) -> 
         return sorted(items, key=lambda i: i.rating or 0, reverse=True)
     if sort == "random":
         out = list(items)
-        # Same shuffle for the same day, so a preview matches what gets built.
-        random.Random(f"{seed}-{time.strftime('%Y-%m-%d')}").shuffle(out)
+        # fresh: the seed is already unique (a build). Otherwise the same shuffle all day (previews).
+        random.Random(seed if fresh else f"{seed}-{time.strftime('%Y-%m-%d')}").shuffle(out)
         return out
     return list(items)
