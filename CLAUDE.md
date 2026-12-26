@@ -31,6 +31,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 | `app/posters.py`, `app/poster_service.py` | Poster generator and applying posters (including TPDb and MediUX) |
 | `app/schedule.py` | Build time of day, using the container's `TZ` |
 | `app/progress.py` | Build percentage shown in the card spinner (`GET /api/progress`) |
+| `app/batch.py` | Background batch builds for starter packs and drafts (`GET /api/job`) |
 | `app/logs.py` | Rotating log in `/config/logs`, with secrets blanked out |
 | `app/backup.py` | Backup and restore |
 | `app/whatsnew.py` | "What's new" window, read from `CHANGELOG.md` |
