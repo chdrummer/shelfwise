@@ -130,6 +130,10 @@ services:
 
 Shelfwise is happy to run alongside Kometa. If you keep using Kometa for overlays and metadata, just don't let both manage the same collection.
 
+## Roadmap
+
+Ideas for future versions are in [ROADMAP.md](ROADMAP.md).
+
 ## Development
 
 ```bash
