@@ -68,7 +68,7 @@ def test_run_many_builds_in_parallel(monkeypatch):
     assert _t.time() - t < 0.6  # 9 builds of 0.1s, three at a time
 
 
-def test_new_collections_go_to_the_top_of_an_arranged_library(client):
+def test_new_collections_go_last_in_an_arranged_library(client):
     from app import db, rules
     libs = client.get("/api/libraries").json()
     lib = next(l for l in libs if l["type"] == "movie")["key"]
@@ -80,14 +80,36 @@ def test_new_collections_go_to_the_top_of_an_arranged_library(client):
     client.post(f"/api/libraries/{lib}/order", json={"ids": [c, a, b]})
     new = mk("Brand New")
     titles = {db.get_collection(i)["rule"]["name"]: db.get_collection(i)["rule"]["sort_title"] for i in (a, b, c, new)}
-    assert titles == {"Brand New": "!001 Brand New", "Mango": "!002 Mango", "Zebra": "!003 Zebra", "Apple": "!004 Apple"}
-    # several at once (a starter pack) keep their own order at the top
+    assert titles == {"Mango": "!001 Mango", "Zebra": "!002 Zebra", "Apple": "!003 Apple", "Brand New": "!004 Brand New"}
+    # several at once (a starter pack) keep their own order at the end
     r = client.post("/api/collections/bulk", json={"rules": [
         {"name": "P1", "library": lib, "sources": [{"type": "plex", "filters": {}}]},
         {"name": "P2", "library": lib, "sources": [{"type": "plex", "filters": {}}]}]}).json()
     order = sorted((c["rule"]["sort_title"], c["rule"]["name"]) for c in client.get("/api/collections").json()
                    if c["rule"]["library"] == lib)
-    assert [n for _, n in order] == ["P1", "P2", "Brand New", "Mango", "Zebra", "Apple"]
+    assert [n for _, n in order] == ["Mango", "Zebra", "Apple", "Brand New", "P1", "P2"]
+
+
+def test_new_last_with_decades_custom_titles_and_many(client):
+    from app import db, rules
+    mk = lambda n, **kw: db.add_collection(rules.normalize({"name": n, "library": "1",
+        "sources": [{"type": "plex", "filters": {}}], **kw}))["id"]
+    title = lambda i: db.get_collection(i)["rule"]["sort_title"]
+    first = mk("First", sort_title="!001 First")
+    old = mk("1980s", sort_title="!decade 1980s")   # added after arranging, before new ones got numbers
+    db.record_run(old, "ok", "built")
+    custom = mk("Mine", sort_title="zzz mine")
+    new = mk("1990s", sort_title="!decade 1990s")
+    # the older decade already in Plex is numbered too, so the new one really is last
+    assert rules.place_new_last("1", [new]) == [("1", "1980s", "!002 1980s")]
+    assert [title(i) for i in (first, old, new, custom)] == ["!001 First", "!002 1980s", "!003 1990s", "zzz mine"]
+    # adding another moves nothing in Plex
+    assert rules.place_new_last("1", [mk("Next")]) == []
+    # numbers run out at 999: gaps are closed instead
+    far = mk("Far", sort_title="!999 Far")
+    end = mk("End")
+    rules.place_new_last("1", [end])
+    assert (title(far), title(end)) == ("!005 Far", "!006 End")
 
 
 def test_random_order_reshuffles_every_build(client):

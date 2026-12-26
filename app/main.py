@@ -725,7 +725,7 @@ def create_collection(body: dict = Body(...)):
         raise HTTPException(400, f"You already have a collection called “{rule['name']}” in this library.")
     row = db.add_collection(rule)
     b = backend(required=bool(body.get("build")))
-    moves = rules.place_new_at_top(rule["library"], [row["id"]])
+    moves = rules.place_new_last(rule["library"], [row["id"]])
     if b is not None:
         rules.push_sort_titles(moves, b)
     if body.get("build"):
@@ -752,7 +752,7 @@ def create_bulk(body: dict = Body(...)):
         created.append(db.add_collection(rule))
     results, job = [], None
     for lib in {row["rule"]["library"] for row in created}:
-        moves = rules.place_new_at_top(lib, [row["id"] for row in created if row["rule"]["library"] == lib])
+        moves = rules.place_new_last(lib, [row["id"] for row in created if row["rule"]["library"] == lib])
         if b is not None:
             rules.push_sort_titles(moves, b)
     if body.get("build"):

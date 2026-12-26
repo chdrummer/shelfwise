@@ -75,6 +75,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 ## Owner's decisions
 
 - **Build time:** the owner's own server builds at midnight. The app's default stays 4:00 AM.
+- **New collections:** go last in an arranged library (not first). Libraries never arranged stay A–Z.
 - **Overlays:** not wanted.
 - **MediUX:** for franchise collections only. MediUX categories for other collections were tried and dropped.
 - **JustWatch:** no direct integration (no public API). Streaming collections use TMDB's watch-provider data, with JustWatch credited.

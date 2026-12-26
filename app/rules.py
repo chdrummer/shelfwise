@@ -375,33 +375,41 @@ def position_sort_title(position: int, name: str) -> str:
 _ARRANGED = re.compile(r"^!\d{3} ")
 
 
-def place_new_at_top(lib_key: str, new_ids: list) -> list:
-    """New collections go to the top of a library someone has arranged.
+def place_new_last(lib_key: str, new_ids: list) -> list:
+    """New collections go to the end of a library someone has arranged.
 
-    Arrange numbers collections ("!001 Name"); one made later has no number, so Plex would put it
-    below all of them, A–Z. Here new ones take the first places and the arranged ones move down.
+    Arrange numbers collections ("!001 Name"). New ones take the next numbers, so nothing already
+    arranged has to move. Any without a number sit below the numbered ones in Plex, so they get
+    theirs first; otherwise a new one would land above them. Sort titles someone typed are kept.
     Saves the new sort titles and returns [(library, name, sort_title)] for collections already in
     Plex, whose sort titles still need changing there. Libraries never arranged are left A–Z.
     """
     new_ids = [int(i) for i in new_ids]
     rows = [c for c in db.list_collections() if str(c["rule"]["library"]) == str(lib_key)]
-    arranged = [c for c in rows if c["id"] not in new_ids and _ARRANGED.match(c["rule"].get("sort_title") or "")]
+    title_of = lambda c: c["rule"].get("sort_title") or ""
+    arranged = sorted((c for c in rows if c["id"] not in new_ids and _ARRANGED.match(title_of(c))),
+                      key=lambda c: title_of(c).lower())
     if not arranged:
         return []
-    by_id = {c["id"]: c for c in rows}
-    fresh = [by_id[i] for i in new_ids if i in by_id and not by_id[i]["rule"].get("sort_title")]
+    # no sort title, or the one the Decades starter pack comes with
+    loose = {c["id"]: c for c in rows if not title_of(c) or title_of(c).startswith("!decade ")}
+    fresh = [loose[i] for i in new_ids if i in loose]
     if not fresh:
         return []
-    arranged.sort(key=lambda c: c["rule"]["sort_title"].lower())
+    older = sorted((c for i, c in loose.items() if i not in new_ids),
+                   key=lambda c: (title_of(c) or c["rule"]["name"]).lower())
+    todo, start = older + fresh, int(title_of(arranged[-1])[1:4]) + 1
+    if start + len(todo) - 1 > 999:  # three digits: close the gaps deleted collections left
+        todo, start = arranged + todo, 1
     changes = []
-    for pos, row in enumerate(fresh + arranged, start=1):
+    for pos, row in enumerate(todo, start=start):
         rule = dict(row["rule"])
         title = position_sort_title(pos, rule["name"])
         if rule.get("sort_title") == title:
             continue
         rule["sort_title"], rule["position"] = title, pos
         db.update_collection(row["id"], rule)
-        if row in arranged and not rule.get("draft") and row.get("last_run"):
+        if row["id"] not in new_ids and not rule.get("draft") and row.get("last_run"):
             changes.append((rule["library"], rule["name"], title))
     return changes
 
