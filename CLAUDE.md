@@ -1,0 +1,91 @@
+# Shelfwise: guide for working on this repo
+
+Shelfwise is a web app, shipped as a Docker container, for making and managing Plex collections. It is aimed at Unraid users and is an easier alternative to Kometa. The owner (GitHub: chdrummer) runs it on Unraid with a Plex library of 11k+ movies. It is listed in Unraid Community Applications.
+
+- Repo: https://github.com/chdrummer/shelfwise
+- Image: `ghcr.io/chdrummer/shelfwise`
+- The owner's own server runs the `:dev` tag.
+
+## Stack
+
+- **Backend:** Python 3.12, FastAPI + uvicorn, python-plexapi, SQLite (settings, collections, runs), APScheduler (tick every 5 minutes), httpx, curl_cffi (Letterboxd only), Pillow (posters), PyYAML.
+- **Frontend:** vanilla JS single-page app in `app/static/` (`app.js`, `style.css`, `index.html`). There is no build step. Routing uses the URL hash: `#/`, `#/edit/<id>`, `#/settings/<section>`, `#/packs`, `#/franchises`.
+- **Docker:** base image python:3.12-slim, port 8765. `docker-entrypoint.sh` drops to PUID:PGID (99:100 by default). Data lives in `/config`.
+
+## Layout
+
+| Path | What it is |
+| --- | --- |
+| `app/main.py` | All API routes, the scheduler and startup |
+| `app/rules.py` | Collection rules: normalize, resolve (sources → items), `run_collection`, `run_many` (parallel builds), `due_collections`, arrange and sort titles |
+| `app/backend.py` | Backend base class and the saved library cache in `/config/cache/library` |
+| `app/plex_backend.py` | Plex: apply (add/remove/order), `plan_moves`, posters, collections |
+| `app/demo_backend.py` | Fake server for `DEMO=true` |
+| `app/media.py` | Item model, sorts (`sort_items`), filters |
+| `app/sources/` | `external.py` (TMDB, Trakt, MDBList with paging), `imdb.py`, `letterboxd.py`, `trakt_auth.py`, `mediux.py` |
+| `app/starter_packs.py` | Starter packs and the Kometa defaults mapping |
+| `app/kometa_import.py` | Kometa YAML import |
+| `app/franchises.py` | Automatic franchise collections |
+| `app/webhooks.py` | Radarr/Sonarr webhook rebuilds |
+| `app/posters.py`, `app/poster_service.py` | Poster generator and applying posters (including TPDb and MediUX) |
+| `app/schedule.py` | Build time of day, using the container's `TZ` |
+| `app/progress.py` | Build percentage shown in the card spinner (`GET /api/progress`) |
+| `app/logs.py` | Rotating log in `/config/logs`, with secrets blanked out |
+| `app/backup.py` | Backup and restore |
+| `app/whatsnew.py` | "What's new" window, read from `CHANGELOG.md` |
+| `unraid/shelfwise.xml` | Unraid template |
+| `ca_profile.xml` | Community Applications profile |
+
+## Environment variables
+
+| Variable | Purpose |
+| --- | --- |
+| `CONFIG_DIR` | Data folder (default `/config`) |
+| `DEMO=true` | Fake Plex server, for trying the UI |
+| `AUTH_PASSWORD` | Basic auth (webhooks are exempt) |
+| `PORT` | Port to listen on (default 8765) |
+| `BUILD_WORKERS` | Parallel builds (default 3) |
+| `TZ` | Time zone for scheduled builds |
+| `PUID`, `PGID` | User and group to run as |
+| `SHELFWISE_VERSION` | Set from the build arg; not `VERSION` |
+
+## Testing
+
+- **Run the tests:** `pip install -r requirements-dev.txt && pytest -q`. All tests must pass. CI runs them before building the image.
+- **Check the UI:** run `CONFIG_DIR=/tmp/sw DEMO=true python3 -m uvicorn app.main:app --port 8766`, then take Playwright screenshots on desktop (1440 wide) and phone (390 wide).
+- **External services can't be reached from Claude's workspace** (Plex, TMDB, Trakt, IMDb, Letterboxd, MediUX, MDBList, JustWatch). Test them with mocked responses, and tell the owner when something was only tested that way.
+- **Check JS syntax:** `node -e "new Function(require('fs').readFileSync('app/static/app.js','utf8'))"`
+
+## Releases
+
+- **Push to `main`:** builds `:dev` (version label `dev-<sha>`). Watch it with `gh run watch`.
+- **Tag `vX.Y.Z`:** builds `:latest`, `:X.Y.Z` and `:X.Y`.
+- **Claude can't push tags or create releases** from its workspace. For a release, Claude prepares `main`:
+  1. Date the version in `CHANGELOG.md`.
+  2. Add a `<Changes>` entry to `unraid/shelfwise.xml`.
+  3. Update the versions table in `README.md`.
+  4. Give the owner the release text.
+
+  The owner then publishes at github.com/chdrummer/shelfwise/releases/new: tag `vX.Y.Z` ("Create new tag on publish"), title "Shelfwise X.Y.Z". Afterwards, Claude checks the tag build with `gh`.
+- **Every change** gets a line under the newest "(unreleased)" heading in `CHANGELOG.md`. A hidden `<!-- app: link=… label=… icon=… text=… -->` note makes it a card in the What's new window. Icons are listed in `NEWS_ICONS` in `app.js`.
+- **Released so far:** 0.1.0, 0.2.0, 0.3.0. 0.3.1 is unreleased on `main`.
+
+## Owner's decisions
+
+- **Overlays:** not wanted.
+- **MediUX:** for franchise collections only. MediUX categories for other collections were tried and dropped.
+- **JustWatch:** no direct integration (no public API). Streaming collections use TMDB's watch-provider data, with JustWatch credited.
+- **Silo media server:** on hold. Needs Silo's `/api/v2/openapi.json` to start.
+- **Awards starter pack:** keep the existing Awards & IMDb pack as it is.
+- **Smart collections, multi-list picking and per-collection build times:** ideas on the roadmap (`ROADMAP.md`). Don't build them unless asked.
+- **UI changes:** the owner sometimes wants renders before a build. Ask first when the change is large.
+- **Commits:** fine to push to `main` (which builds `:dev`) once tests pass.
+
+## Conventions
+
+- Plain, friendly wording in the UI. No jargon.
+- **API keys are masked** in the UI.
+- **The Plex token stays on the server.**
+- **Logs blank out secrets.** Add any new secret setting to the Redact filter in `app/logs.py`.
+- **The library cache** is refreshed by quick change checks, plus a full reload every 6 hours. Don't add per-build full library scans, because the library is large.
+- **Plex calls are slow per request.** Move or remove only what changed: see `plan_moves` and `_remove`.
