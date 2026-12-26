@@ -179,7 +179,9 @@ def process_due(backend, now: Optional[float] = None) -> int:
         for lib_key, item_key in found:
             cids += [c for c in affected(backend, lib_key, item_key) if c not in cids]
         if cids:
-            results = rules.run_many(cids, backend)
+            # Don't send missing titles here: each one that arrived would trigger the next batch,
+            # and the "at most, per build" limit would mean nothing.
+            results = rules.run_many(cids, backend, send_missing=False)
             names = [(db.get_collection(c) or {}).get("rule", {}).get("name", f"#{c}") for c in cids]
             errors = sum(1 for r in results if r.get("status") == "error")
             _log({"app": p["app"], "title": p["title"], "year": p["year"],

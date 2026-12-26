@@ -25,6 +25,16 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 
 - **A title Plex won't remove no longer fails the build.** If Plex refuses to take a title out of a collection (usually a movie that was replaced or is in Plex's trash), Shelfwise tries once more, skips it, finishes the rest and names it in the build result.
 
+- Fixed: when a list failed or came back empty, its titles were removed from the collection. Now nothing is removed until the list can be read again. The other lists still add new titles, unless the collection has a maximum, in which case it's left as it was.
+
+- Fixed: an error from TMDB or MDBList could put your API key in the build result and in the log file. Keys are now left out, and any saved earlier are blanked out when Shelfwise starts.
+
+- Fixed: with the Radarr/Sonarr webhook on, each import could send another batch of missing titles, going past "At most, per build". Rebuilds started by an import no longer send any.
+
+- Fixed: library filters for years and minimum rating left out the edges (1980 to 1989 gave 1981 to 1988, and a minimum of 7.5 skipped titles rated exactly 7.5). Those collections may gain titles on their next build.
+
+- Fixed: a finishing build could pull you back to the Collections page and lose edits you hadn't saved.
+
 ## 0.3.0 (2026-12-25)
 
 - **Top rated by year, decade and genre, and popular by genre.** Four new starter packs, built on IMDb searches (no key needed):

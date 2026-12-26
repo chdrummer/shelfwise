@@ -38,7 +38,7 @@ def test_plex_filter_translation():
     f = plex_filters({"genres": ["Action"], "decade": 1980, "unwatched": True, "added_within_days": 30,
                       "min_rating": 7, "content_rating": ["PG", "PG-13"]})
     assert f == {"and": [{"genre": ["Action"]}, {"decade": 1980}, {"contentRating": ["PG", "PG-13"]},
-                         {"unwatched": True}, {"addedAt>>": "30d"}, {"audienceRating>>=": 7.0}]}
+                         {"unwatched": True}, {"addedAt>>": "30d"}, {"audienceRating>>": 6.9}]}
     assert plex_filters({}) == {}
     f = plex_filters({"genres": ["A", "B"], "genre_mode": "all"})
     assert f == {"and": [{"genre": "A"}, {"genre": "B"}]}

@@ -20,6 +20,21 @@ class SourceError(Exception):
     pass
 
 
+def friendly_error(e: Exception) -> str:
+    """An error as text to show: never the request address, which can hold an API key."""
+    if isinstance(e, SourceError):
+        return str(e)
+    if isinstance(e, httpx.HTTPStatusError):
+        code = e.response.status_code
+        if code == 429:
+            return "Too many requests right now (429). Try again later."
+        return f"The site answered with an error ({code}). Try again later."
+    if isinstance(e, httpx.HTTPError):
+        return f"Couldn't be reached ({e.__class__.__name__})."
+    from ..logs import clean
+    return clean(f"{e.__class__.__name__}: {e}")
+
+
 # ---- TMDB -----------------------------------------------------------------
 
 TMDB_LISTS = {

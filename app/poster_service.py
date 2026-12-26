@@ -176,7 +176,8 @@ def render(rule: dict, backend: Backend, settings: dict, items: Optional[list] =
             try:
                 base = _tmdb_artwork(rule, settings)
             except Exception as e:
-                warnings.append(f"{e} Showing the spotlight style instead.")
+                why = str(e) if isinstance(e, PosterError) else external.friendly_error(e)
+                warnings.append(f"{why} Showing the spotlight style instead.")
                 style = "spotlight"
     imgs = []
     if style in ("mosaic", "spotlight") or (style == "title" and opts.get("color", "auto") == "auto"):

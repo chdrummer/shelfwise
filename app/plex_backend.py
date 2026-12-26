@@ -97,9 +97,9 @@ def plex_filters(f: dict) -> dict:
         else:
             parts.append({"genre": g})
     if "year_min" in f:
-        parts.append({"year>>=": int(f["year_min"])})
+        parts.append({"year>>": int(f["year_min"]) - 1})  # Plex only has "greater than" / "less than"
     if "year_max" in f:
-        parts.append({"year<<=": int(f["year_max"])})
+        parts.append({"year<<": int(f["year_max"]) + 1})
     if "decade" in f:
         parts.append({"decade": int(f["decade"])})
     for ours, theirs in (("studio", "studio"), ("actor", "actor"), ("director", "director"),
@@ -113,7 +113,8 @@ def plex_filters(f: dict) -> dict:
     if "added_within_days" in f:
         parts.append({"addedAt>>": f"{int(f['added_within_days'])}d"})
     if "min_rating" in f:
-        parts.append({"audienceRating>>=": float(f["min_rating"])})
+        # a little lower, as Plex means "greater than"; search() then keeps exactly what was asked for
+        parts.append({"audienceRating>>": max(0.0, round(float(f["min_rating"]) - 0.1, 2))})
     if f.get("title_contains"):
         parts.append({"title": str(f["title_contains"])})
     if f.get("audio_language"):
@@ -213,8 +214,9 @@ class PlexBackend(Backend):
 
     def search(self, lib_key: str, filters: dict) -> list[Item]:
         found = self._search(lib_key, filters)
-        if filters.get("path_contains"):
-            found = [i for i in found if matches(i, {"path_contains": filters["path_contains"]})]
+        exact = {k: filters[k] for k in ("path_contains", "year_min", "year_max", "min_rating") if filters.get(k)}
+        if exact:
+            found = [i for i in found if matches(i, exact)]
         return found
 
     def _search(self, lib_key: str, filters: dict) -> list[Item]:

@@ -88,10 +88,36 @@ class Redact(logging.Filter):
         cleaned = self.clean(msg)
         if cleaned != msg:
             record.msg, record.args = cleaned, ()
+        # Error details too: formatters print exc_text as it is when it's already set.
+        if record.exc_info and record.exc_info[0] and not record.exc_text:
+            record.exc_text = logging.Formatter().formatException(record.exc_info)
+        if record.exc_text:
+            record.exc_text = self.clean(record.exc_text)
         return True
 
 
 _redact = Redact()
+
+
+def clean(text: str) -> str:
+    """`text` with keys and tokens blanked out."""
+    return _redact.clean(str(text or ""))
+
+
+def _clean_old_files():
+    """Blank out keys that older versions wrote to the log inside error details."""
+    for p in files():
+        try:
+            old = p.read_text(encoding="utf-8", errors="replace")
+            new = old
+            for pat, rep in PATTERNS:
+                new = pat.sub(rep, new)
+            if new != old:
+                p.write_text(new, encoding="utf-8")
+        except OSError:
+            continue
+
+
 _handler: RotatingFileHandler | None = None
 
 
@@ -108,6 +134,7 @@ def setup():
     if _handler is None:
         try:
             folder().mkdir(parents=True, exist_ok=True)
+            _clean_old_files()
             _handler = RotatingFileHandler(folder() / "shelfwise.log", maxBytes=MAX_BYTES, backupCount=BACKUPS,
                                            encoding="utf-8")
             _handler.setFormatter(logging.Formatter(FORMAT))

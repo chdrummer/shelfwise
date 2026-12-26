@@ -101,6 +101,7 @@ class Resolution:
     missing: list = field(default_factory=list)     # external entries not in the library
     warnings: list = field(default_factory=list)
     sources: list = field(default_factory=list)     # per-source summary
+    incomplete: list = field(default_factory=list)  # lists that failed or came back empty
 
 
 def resolve(rule: dict, backend: Backend, settings: dict, seed: Optional[str] = None) -> Resolution:
@@ -128,6 +129,10 @@ def resolve(rule: dict, backend: Backend, settings: dict, seed: Optional[str] = 
                     rows = backend.external_sample(lib.key, s)
                 else:
                     rows = external.fetch(s, lib.type, settings)
+                if not rows:
+                    # an outage can look like an empty list, so it never counts as "remove everything"
+                    raise external.SourceError(
+                        f"The list came back empty (no {'shows' if lib.type == 'show' else 'movies'} on it).")
                 idx = backend.id_index(lib.key)
                 found, missing = [], []
                 for row in rows:
@@ -144,13 +149,13 @@ def resolve(rule: dict, backend: Backend, settings: dict, seed: Optional[str] = 
             for it in found:
                 seen.setdefault(it.key, it)
             res.missing.extend(missing)
-        except external.SourceError as e:
-            res.warnings.append(f"{label}: {e}")
-            res.sources.append({"label": label, "found": 0, "missing": 0, "error": str(e)})
-        except Exception as e:  # network trouble etc.
-            log.exception("Source failed")
-            res.warnings.append(f"{label}: {e.__class__.__name__}: {e}")
-            res.sources.append({"label": label, "found": 0, "missing": 0, "error": str(e)})
+        except Exception as e:
+            if not isinstance(e, external.SourceError):  # network trouble etc.
+                log.exception("Source failed")
+            why = external.friendly_error(e)
+            res.incomplete.append(label)
+            res.warnings.append(f"{label}: {why}")
+            res.sources.append({"label": label, "found": 0, "missing": 0, "error": why})
 
     if len(rule["sources"]) > 1 and any(s["type"] == "plex" and not s.get("filters") for s in rule["sources"]):
         res.warnings.append("“Your library” has no filters, so every title in the library is included. "
@@ -201,6 +206,10 @@ def preview(rule: dict, backend: Backend, settings: dict) -> dict:
         have = set(existing)
         to_add = [k for k in want if k not in have]
         to_remove = [k for k in existing if k not in set(want)] if rule["mode"] == "sync" else []
+        if existing and res.incomplete and rule["mode"] == "sync":  # same as a build: see _apply_incomplete
+            to_remove = []
+            if rule["limit"]:
+                to_add = []
     return {
         "name": rule["name"],
         "total": len(res.items),
@@ -248,9 +257,32 @@ def settings_dict() -> dict:
             "watch_region": db.get_setting("watch_region") or "US"}
 
 
-def run_collection(cid: int, backend: Backend) -> dict:
-    """Build/update one collection in Plex and record the result."""
+def _apply_incomplete(rule: dict, res: Resolution, backend: Backend) -> Optional[dict]:
+    """A list failed or came back empty, so we can't tell what should leave the collection.
+
+    Add what the other lists have, but remove nothing. With a maximum, adding without removing would
+    go over it, so the collection is left as it was. None: not in Plex yet, so build it normally."""
+    existing = backend.collection_keys(rule["library"], rule["name"])
+    if not existing:
+        return None
+    if rule["limit"]:
+        return {"status": "error", "message": "Left as it was, because a list couldn't be read: "
+                                              + "; ".join(res.warnings)}
+    result = backend.apply(rule["library"], rule["name"], res.items, {**rule, "mode": "append"})
+    if result.get("status") == "ok":
+        total = len(set(existing) | {str(i.key) for i in res.items})
+        result["total"] = total
+        result["message"] = (f"Updated: {total} items (+{result.get('added', 0)} / -0), nothing removed because "
+                             f"a list couldn't be read ({'; '.join(res.warnings)})")
+    return result
+
+
+def run_collection(cid: int, backend: Backend, send_missing: bool = True) -> dict:
+    """Build/update one collection in Plex and record the result.
+
+    send_missing=False: don't send missing titles to Radarr/Sonarr this time."""
     from . import progress
+    from .logs import clean
     with _lock_for(cid), progress.building(cid):
         row = db.get_collection(cid)
         if row is None:
@@ -272,11 +304,12 @@ def run_collection(cid: int, backend: Backend) -> dict:
             if res.warnings and not res.items:
                 result = {"status": "error", "message": "; ".join(res.warnings)}
             else:
-                result = backend.apply(rule["library"], rule["name"], res.items, rule)
-                if res.warnings:
+                kept = _apply_incomplete(rule, res, backend) if res.incomplete and rule["mode"] == "sync" else None
+                result = kept or backend.apply(rule["library"], rule["name"], res.items, rule)
+                if res.warnings and not kept:
                     result["message"] += " (warnings: " + "; ".join(res.warnings) + ")"
                 progress.report(90)
-                if result.get("status") == "ok" and rule["arr"]["add_missing"] and res.missing:
+                if send_missing and result.get("status") == "ok" and rule["arr"]["add_missing"] and res.missing:
                     progress.report(90, "Sending to Radarr/Sonarr")
                     from . import arr
                     lib = backend.library(rule["library"])
@@ -287,7 +320,7 @@ def run_collection(cid: int, backend: Backend) -> dict:
                         result["message"] += f", {arr.summary(sent)}"
                     except arr.ArrError as e:
                         result["message"] += f" ({e})"
-                if result.get("status") == "ok":
+                if result.get("status") == "ok" and not kept:  # a poster from half a list would be wrong
                     progress.report(93, "Making the poster")
                     from . import poster_service
                     try:
@@ -303,12 +336,13 @@ def run_collection(cid: int, backend: Backend) -> dict:
         except Exception as e:
             log.exception("Run failed")
             result = {"status": "error", "message": f"{e.__class__.__name__}: {e}"}
+        result["message"] = clean(result["message"])  # never keep a key or token in the build history
         db.record_run(cid, result["status"], result["message"])
         return result
 
 
 def run_many(ids: list, backend: Backend, workers: Optional[int] = None,
-             on_start=None, on_done=None) -> list[dict]:
+             on_start=None, on_done=None, send_missing: bool = True) -> list[dict]:
     """Build several collections, a few at a time. Results come back in the order of `ids`."""
     from concurrent.futures import ThreadPoolExecutor
     from . import config
@@ -318,7 +352,7 @@ def run_many(ids: list, backend: Backend, workers: Optional[int] = None,
         if on_start:
             on_start(cid)
         try:
-            res = run_collection(cid, backend)
+            res = run_collection(cid, backend) if send_missing else run_collection(cid, backend, send_missing=False)
         except Exception as e:
             res = {"status": "error", "message": f"{e.__class__.__name__}: {e}"}
         if on_done:

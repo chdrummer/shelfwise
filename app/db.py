@@ -152,6 +152,22 @@ def record_run(cid: int, status: str, message: str) -> None:
         c.commit()
 
 
+def clean_messages(clean) -> int:
+    """Run `clean` over saved build results that look like they hold a key. Returns how many changed."""
+    n = 0
+    with _lock:
+        c = connect()
+        for table, col in (("runs", "message"), ("collections", "last_message")):
+            rows = c.execute(f"SELECT id, {col} AS m FROM {table} WHERE {col} LIKE '%key=%' OR {col} LIKE '%oken=%'").fetchall()
+            for r in rows:
+                new = clean(r["m"])
+                if new != r["m"]:
+                    c.execute(f"UPDATE {table} SET {col}=? WHERE id=?", (new, r["id"]))
+                    n += 1
+        c.commit()
+    return n
+
+
 def recent_runs(limit: int = 50) -> list:
     with _lock:
         rows = connect().execute(

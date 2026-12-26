@@ -120,7 +120,8 @@ def _filters_from(attrs: dict, notes: list) -> dict:
             elif base == "added" and mod == "" and str(val).isdigit():
                 f["added_within_days"] = int(val)
             elif base in ("audience_rating", "critic_rating", "user_rating") and mod in ("gte", "gt"):
-                f["min_rating"] = float(val)
+                # ratings have one decimal, so "above 7" is "7.1 and up"
+                f["min_rating"] = round(float(val) + (0.1 if mod == "gt" else 0), 2)
             elif base == "collection" and mod in ("", "is"):
                 f["collection"] = [str(x) for x in _as_list(val)]
             elif base == "filepath" and mod in ("", "is", "begins", "regex") and mod != "regex":

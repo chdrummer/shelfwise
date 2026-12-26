@@ -347,8 +347,13 @@ function cardState(c) {
   return ["live", "Live"];
 }
 
+const onHome = () => ["", "/"].includes(location.hash.slice(1).split("?")[0]);
 async function viewHome() {
-  S.collections = await api("GET", "/api/collections");
+  // Builds call this when they finish. If you've moved on (say, to the editor), leave that page alone.
+  if (!onHome()) return;
+  const cols = await api("GET", "/api/collections");
+  if (!onHome()) return;
+  S.collections = cols;
   const mine = S.collections.filter((c) => c.rule.library === S.lib).sort(byPlexOrder);
   const counts = { all: mine.length, live: 0, draft: 0, warn: 0 };
   mine.forEach((c) => { const k = cardState(c)[0]; if (k in counts) counts[k]++; });
@@ -1035,7 +1040,7 @@ function arrEditor(box, rule) {
         <label class="field"><span>Root folder</span><select data-a="root_folder"><option value="">Default</option></select></label>
       </div>
     </div>
-    <p class="small muted" style="margin:10px 0 0">Only titles from TMDB, Trakt or MDBList sources can be missing. Anything already in ${name} is skipped.</p>`;
+    <p class="small muted" style="margin:10px 0 0">Only titles from TMDB, Trakt or MDBList sources can be missing. Anything already in ${name} is skipped. Rebuilds started by a Radarr or Sonarr import don't send any.</p>`;
   let loaded = false;
   const loadChoices = async () => {
     if (loaded) return; loaded = true;
@@ -1469,7 +1474,7 @@ async function viewEditor(id, params) {
       const res = row ? await api("PUT", `/api/collections/${row.id}`, body) : await api("POST", "/api/collections", body);
       if (res.result) toast(res.result.message, res.result.status === "error");
       else toast("Saved");
-      location.hash = "#/";
+      if (btn.isConnected) location.hash = "#/";  // still on this page
     } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = label; }
   }
   $("#save").onclick = () => save(false);
@@ -1666,7 +1671,7 @@ async function viewArrange() {
       if (r.waiting) parts.push(`${r.waiting} will follow when they're built`);
       toast(parts.join("; ") + (r.failed.length ? `. Couldn't update: ${r.failed.join(", ")}` : ""), !!r.failed.length);
       dirty = false;
-      location.hash = "#/";
+      if (e.target.isConnected) location.hash = "#/";
     } catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = "Save order"; }
   };
 }
@@ -1722,8 +1727,8 @@ async function viewPacks() {
       const r = await api("POST", "/api/collections/bulk", { rules: chosen, build });
       const bad = r.results.filter((x) => x.status === "error").length;
       toast(`Added ${r.created} collection${r.created === 1 ? "" : "s"}${bad ? `, ${bad} had problems` : ""}`, !!bad);
-      location.hash = "#/";
-    } catch (err) { toast(err.message, true); update(); }
+      if (e.target.isConnected) location.hash = "#/";  // still on this page
+    } catch (err) { toast(err.message, true); if (e.target.isConnected) update(); }
   };
 }
 
@@ -1815,8 +1820,7 @@ function renderImport(res) {
     try {
       const r = await api("POST", "/api/collections/bulk", { rules: chosen, build: false });
       toast(`Imported ${r.created} drafts${r.skipped.length ? ` (${r.skipped.length} skipped: already exist)` : ""}`);
-      if (chosen[0]) setLib(chosen[0].library);
-      location.hash = "#/";
+      if (e.target.isConnected) { if (chosen[0]) setLib(chosen[0].library); location.hash = "#/"; }
     } catch (err) { toast(err.message, true); e.target.disabled = false; }
   };
 }

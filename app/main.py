@@ -222,7 +222,7 @@ def _save_connection(url: str, token: str):
         b = PlexBackend(url, token)
         b.libraries()
     except Exception as e:
-        raise HTTPException(400, f"Couldn't connect to Plex at {url}: {e.__class__.__name__}: {e}")
+        raise HTTPException(400, f"Couldn't connect to Plex at {url}: {log_files.clean(f'{e.__class__.__name__}: {e}')}")
     db.set_setting("connection", {"mode": "plex", "url": url, "token": token})
     set_backend(b)
     b.warm(hidden_libraries())
@@ -1066,7 +1066,7 @@ def tmdb_providers(media: str = "movie", region: str = ""):
         return {"region": region, "credit": external.JUSTWATCH_CREDIT,
                 "providers": external.watch_providers(db.get_setting("tmdb_key", ""), media, region)}
     except (external.SourceError, httpx.HTTPError) as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, external.friendly_error(e))
 
 
 @app.get("/api/tmdb/regions")
@@ -1077,7 +1077,7 @@ def tmdb_regions():
     try:
         return external.watch_regions(db.get_setting("tmdb_key", ""))
     except (external.SourceError, httpx.HTTPError) as e:
-        raise HTTPException(400, str(e))
+        raise HTTPException(400, external.friendly_error(e))
 
 
 @app.get("/api/starter-packs/{lib_key}")
@@ -1184,6 +1184,7 @@ def scheduled_tick():
 def startup():
     global _scheduler
     db.connect()
+    db.clean_messages(log_files.clean)  # results saved by older versions could hold an API key
     if not getattr(app.state, "no_scheduler", False):
         def warm():
             b = backend(required=False)

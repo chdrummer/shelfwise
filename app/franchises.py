@@ -312,7 +312,7 @@ def start_job(backend, lib_key: str, do_apply: bool = True) -> dict:
         try:
             _job["result"] = (apply if do_apply else preview)(backend, lib_key, progress)
         except Exception as e:
-            _job["error"] = str(e)
+            _job["error"] = external.friendly_error(e)
             log.warning("Franchise scan failed: %s", e)
         finally:
             _job.update(running=False, finished=time.time())
