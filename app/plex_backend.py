@@ -140,6 +140,12 @@ class PlexBackend(Backend):
     def server_name(self) -> str:
         return self.server.friendlyName
 
+    def reachable(self) -> bool:
+        try:
+            return self.session.get(f"{self.url}/identity", headers={"X-Plex-Token": self.token}, timeout=10).ok
+        except Exception:
+            return False
+
     def libraries(self) -> list[Library]:
         return [Library(key=str(s.key), title=s.title, type=s.type)
                 for s in self.server.library.sections() if s.type in ("movie", "show")]

@@ -1082,6 +1082,7 @@ function traktSource(body, s, rule, changed, rerender) {
   const needKey = S.status.has_trakt || S.status.demo ? "" : '<p class="small danger">Add a Trakt Client ID in <a href="#/settings/lists">Settings</a> first.</p>';
   const needSignIn = '<p class="small muted">This one needs you to <a href="#/settings/lists">sign in to Trakt</a> in Settings.</p>';
   const f = s.filters || {};
+  const howMany = `<label class="field" style="max-width:220px;margin-top:10px"><span>How many (optional)</span><input type="number" min="1" data-f="limit" value="${s.limit || ""}" placeholder="All"></label>`;
   let pane = "";
   if (mode === "chart") {
     pane = `<div class="grid2"><label class="field"><span>Chart</span><select data-f="chart">${Object.entries(m.trakt_charts).map(([k, v]) => `<option value="${k}" ${s.chart === k ? "selected" : ""}>${esc(v)}</option>`).join("")}${s.chart && !m.trakt_charts[s.chart] ? `<option value="${esc(s.chart)}" selected>${esc(s.chart.replace("/", " · "))}</option>` : ""}</select></label>
@@ -1090,12 +1091,12 @@ function traktSource(body, s, rule, changed, rerender) {
         <div class="grid2">${[["genres", "Genres", "horror, comedy"], ["languages", "Languages", "en"], ["countries", "Countries", "us, gb"], ["years", "Years", "2000-2024"]]
           .map(([k, l, ph]) => `<label class="field"><span>${l}</span><input type="text" data-tf="${k}" value="${esc([].concat(f[k] || []).join(", "))}" placeholder="${ph}"></label>`).join("")}</div></details>`;
   } else if (mode === "url") {
-    pane = `<label class="field"><span>Trakt list or watchlist link</span><input type="url" data-f="url" value="${esc(s.url || "")}" placeholder="https://trakt.tv/users/name/lists/list-name"></label>
+    pane = `<label class="field"><span>Trakt list or watchlist link</span><input type="url" data-f="url" value="${esc(s.url || "")}" placeholder="https://trakt.tv/users/name/lists/list-name"></label>${howMany}
       ${signedIn ? '<p class="small muted" style="margin:6px 0 0">Signed in, your own private lists work too.</p>' : ""}`;
   } else if (mode === "mine") {
-    pane = signedIn ? `<div data-lists><span class="spinner small-spin"></span></div>` : needSignIn;
+    pane = signedIn ? `<div data-lists><span class="spinner small-spin"></span></div>${howMany}` : needSignIn;
   } else {
-    pane = signedIn ? `<label class="field"><span>How many</span><input type="number" data-f="limit" value="${s.limit || 100}"></label>
+    pane = signedIn ? `${mode === "recommendations" ? `<label class="field" style="max-width:220px"><span>How many (100 at most)</span><input type="number" min="1" max="100" data-f="limit" value="${s.limit || 100}"></label>` : howMany}
       <p class="small muted" style="margin:6px 0 0">${mode === "recommendations" ? "Trakt's picks for you, based on what you've watched and rated." : mode === "watchlist" ? "Everything on your Trakt watchlist, in your order." : "Everything in your Trakt collection."}</p>` : needSignIn;
   }
   body.innerHTML = `<div class="row" style="gap:6px;margin-bottom:10px;flex-wrap:wrap">${tab("chart", "A chart")}${tab("url", "A list link")}${tab("recommendations", "For you")}${tab("watchlist", "My watchlist")}${tab("mine", "My lists")}</div>${pane}${needKey}`;
@@ -1105,7 +1106,7 @@ function traktSource(body, s, rule, changed, rerender) {
     if (k === "chart") { s.chart = "trending"; s.limit = 50; }
     else if (k === "url") s.url = "";
     else if (k === "mine") s.list_slug = "";
-    else { s.personal = k; s.limit = 100; }
+    else { s.personal = k; if (k === "recommendations") s.limit = 100; }
     rerender(); changed();
   }));
   $$("[data-tf]", body).forEach((inp) => (inp.oninput = debounce(() => {
@@ -1224,6 +1225,7 @@ function mdbSource(body, s, rule, onPick) {
 // ---------------------------------------------------------------------------
 // editor
 // ---------------------------------------------------------------------------
+const tmdbLimit = (list) => ({ keyword: 500, discover: 250 }[list] || 50);  // same as TMDB_DEFAULT_LIMIT in external.py
 const NEW_SOURCES = {
   plex: { label: "From my library", hint: "Filter by genre, year, studio…", make: () => ({ type: "plex", filters: {} }) },
   tmdb: { label: "TMDB list", hint: "Trending, popular, franchises", make: () => ({ type: "tmdb", list: "trending_week", limit: 50 }) },
@@ -1355,10 +1357,11 @@ async function viewEditor(id, params) {
         body.appendChild(discoverForm(s, changed, (S.libs.find((l) => l.key === rule.library) || {}).type));
         if (!(S.status.has_tmdb || S.status.demo)) body.insertAdjacentHTML("beforeend", '<p class="small danger">Add a TMDB key in <a href="#/settings/lists">Settings</a> first.</p>');
       } else if (s.type === "tmdb") {
-        const needsId = ["list", "collection", "keyword"].includes(s.list);
+        const needsId = ["list", "collection", "keyword"].includes(s.list), hasLimit = !["list", "collection"].includes(s.list);
         body.innerHTML = `<div class="grid2"><label class="field"><span>Which list</span><select data-f="list">${Object.entries(m.tmdb_lists).map(([k, v]) => `<option value="${k}" ${s.list === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
-          ${needsId ? `<label class="field"><span>Link or ID</span><input type="text" data-f="id" value="${esc(s.id || "")}" placeholder="https://www.themoviedb.org/collection/10"></label>`
-          : `<label class="field"><span>How many to check</span><input type="number" data-f="limit" value="${s.limit || 50}"></label>`}</div>
+          ${needsId ? `<label class="field"><span>${s.list === "keyword" ? "Keyword or ID" : "Link or ID"}</span><input type="text" data-f="id" value="${esc(s.id || "")}" placeholder="${s.list === "keyword" ? "e.g. christmas" : `https://www.themoviedb.org/${s.list}/10`}"></label>` : ""}
+          ${hasLimit ? `<label class="field"><span>How many to check</span><input type="number" min="1" max="2000" data-f="limit" value="${s.limit || tmdbLimit(s.list)}"></label>` : ""}</div>
+          ${s.list === "keyword" ? '<p class="small muted" style="margin:6px 0 0">Checks the most popular titles with this keyword first. Up to 2,000.</p>' : ""}
           ${S.status.has_tmdb || S.status.demo ? "" : '<p class="small danger">Add a TMDB key in <a href="#/settings/lists">Settings</a> first.</p>'}`;
       } else if (s.type === "trakt") {
         traktSource(body, s, rule, changed, renderSources);
@@ -1393,6 +1396,8 @@ async function viewEditor(id, params) {
       }
       $$("[data-f]", body).forEach((inp) => inp.addEventListener("input", () => {
         const k = inp.dataset.f;
+        // a new TMDB list starts with its own usual number, unless you picked one
+        if (k === "list" && (!s.limit || s.limit === tmdbLimit(s.list))) s.limit = tmdbLimit(inp.value);
         s[k] = k === "limit" ? parseInt(inp.value, 10) || null : inp.value;
         if (k === "list") { renderSources(); }
         changed();
@@ -2081,7 +2086,7 @@ async function viewSettings(want) {
     </div>
 </section><section class="settings-sec" data-sec="schedule">
     <div class="card stack"><h3>Build time</h3>
-      <p class="small muted" style="margin:0">When collections set to rebuild every day, every week or every 6 hours are built. The Build button and Radarr/Sonarr updates still work any time. If the server is off at that time, it catches up once when it's back.</p>
+      <p class="small muted" style="margin:0">When collections set to rebuild every day, every week or every 6 hours are built. The Build button and Radarr/Sonarr updates still work any time. If the server is off at that time, it catches up once when it's back. If a build fails, or a list can't be read, it's tried again after 15 minutes, 1 hour and 3 hours.</p>
       <div class="grid2">
         <label class="field"><span>Daily builds run at</span><input type="time" id="sch-time" value="${esc(settings.schedule.build_time)}" step="300"></label>
         <label class="field"><span>Weekly builds run on</span><select id="sch-day">${settings.schedule.days.map((d, i) => `<option value="${i}" ${i === settings.schedule.build_day ? "selected" : ""}>${d}</option>`).join("")}</select></label>

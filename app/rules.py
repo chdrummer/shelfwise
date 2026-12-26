@@ -287,6 +287,7 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True) -> dic
         row = db.get_collection(cid)
         if row is None:
             raise RuleError("Collection not found.")
+        incomplete = False
         try:
             rule = normalize(row["rule"])
             from . import seasons
@@ -300,6 +301,7 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True) -> dic
             progress.report(3, "Reading lists")
             # Random order: a new shuffle every build, not one per day
             res = resolve(rule, backend, settings_dict(), seed=f"{rule['name']}-{time.time_ns()}")
+            incomplete = bool(res.incomplete)
             progress.report(30, "Updating Plex")
             if res.warnings and not res.items:
                 result = {"status": "error", "message": "; ".join(res.warnings)}
@@ -337,7 +339,7 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True) -> dic
             log.exception("Run failed")
             result = {"status": "error", "message": f"{e.__class__.__name__}: {e}"}
         result["message"] = clean(result["message"])  # never keep a key or token in the build history
-        db.record_run(cid, result["status"], result["message"])
+        db.record_run(cid, result["status"], result["message"], failed=result["status"] == "error" or incomplete)
         return result
 
 
@@ -442,7 +444,19 @@ def _off_season(rule: dict, backend: Backend) -> dict:
     return {"status": "offseason", "message": msg}
 
 
-def due_collections(now: Optional[float] = None) -> list[int]:
+RETRY_AFTER = (15 * 60, 3600, 3 * 3600)  # waits after the 1st, 2nd and 3rd failure in a row
+
+
+def _retry_due(row: dict, now: float) -> bool:
+    """Whether a build that failed (or couldn't read a list) should be tried again now.
+
+    After three retries in a row fail, it waits for its normal time again."""
+    fails = row.get("fails") or 0
+    return 0 < fails <= len(RETRY_AFTER) and now - (row["last_run"] or 0) >= RETRY_AFTER[fails - 1]
+
+
+def due_builds(now: Optional[float] = None) -> list[tuple[int, bool]]:
+    """Collections to build now: [(id, send missing titles to Radarr/Sonarr?)]."""
     from . import schedule, seasons
     now = now or time.time()
     plan = schedule.settings()
@@ -451,19 +465,51 @@ def due_collections(now: Optional[float] = None) -> list[int]:
         rule = row["rule"]
         if not rule.get("enabled", True) or rule.get("draft"):
             continue
+        # A build that got through apart from one list has already sent its titles; don't send more on the retry.
+        again = (row["id"], row["last_status"] == "error")
         season = rule.get("season") or {}
         if season.get("enabled"):
             live = seasons.in_season(season)
             was_off = row["last_status"] == "offseason"
-            if row["last_run"] is not None and live == was_off:
-                out.append(row["id"])  # season just started or ended: act today
+            if row["last_run"] is not None and live == was_off:  # season just started or ended: act today
+                # if the last try failed, keep to the retry times instead of trying every few minutes
+                if not row["fails"] or _retry_due(row, now) or row["last_run"] < schedule.last_slot("daily", now, plan):
+                    out.append((row["id"], True))
                 continue
             if not live:
                 continue  # stays off; nothing to rebuild
+            if _retry_due(row, now):  # also when it only builds by hand: its season start must not be missed
+                out.append(again)
+                continue
         if rule.get("schedule", "daily") not in SCHEDULES or SCHEDULES[rule.get("schedule", "daily")] is None:
             continue
         slot = schedule.last_slot(rule.get("schedule", "daily"), now, plan)
         # due once the set time has passed and it hasn't built since (catches up after downtime, once)
         if row["last_run"] is None or row["last_run"] < slot:
-            out.append(row["id"])
+            out.append((row["id"], True))
+        elif _retry_due(row, now):
+            out.append(again)
     return out
+
+
+def due_collections(now: Optional[float] = None) -> list[int]:
+    return [cid for cid, _ in due_builds(now)]
+
+
+def upgrade_saved_rules() -> int:
+    """One-time changes to collections made by older versions. Returns how many changed."""
+    if db.get_setting("rules_upgraded"):
+        return 0
+    n = 0
+    for row in db.list_collections():
+        hit = False
+        for src in row["rule"].get("sources") or []:
+            # keyword sources were saved with a limit of 50 that the editor never showed
+            if src.get("type") == "tmdb" and src.get("list") == "keyword" and src.get("limit") == 50:
+                src["limit"] = external.TMDB_DEFAULT_LIMIT["keyword"]
+                hit = True
+        if hit:
+            db.update_collection(row["id"], row["rule"])
+            n += 1
+    db.set_setting("rules_upgraded", 1)
+    return n

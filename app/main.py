@@ -1158,15 +1158,27 @@ def index():
 _scheduler: Optional[BackgroundScheduler] = None
 
 
+_plex_away = False
+
+
 def scheduled_tick():
+    global _plex_away
     b = backend(required=False)
     if b is None:
         return
     def done(cid, res):
         log.info("Scheduled build of #%s: %s", cid, res.get("message"))
-    rules.run_many(list(rules.due_collections()), b, on_done=done)
+    due = rules.due_builds()
+    # If Plex is restarting or down, wait: builds stay due and are looked at again in 5 minutes.
+    away = not b.reachable()
+    if away != _plex_away:
+        log.info("Plex isn't answering; scheduled builds wait until it does" if away else "Plex is answering again")
+        _plex_away = away
+    if not away:
+        rules.run_many([cid for cid, send in due if send], b, on_done=done)
+        rules.run_many([cid for cid, send in due if not send], b, on_done=done, send_missing=False)
     from . import franchises
-    for lib_key in franchises.due(b):
+    for lib_key in [] if away else franchises.due(b):
         try:
             res = franchises.apply(b, lib_key)
             log.info("Franchise check for library %s: %s new", lib_key, res["added"])
@@ -1184,6 +1196,7 @@ def scheduled_tick():
 def startup():
     global _scheduler
     db.connect()
+    rules.upgrade_saved_rules()
     db.clean_messages(log_files.clean)  # results saved by older versions could hold an API key
     if not getattr(app.state, "no_scheduler", False):
         def warm():

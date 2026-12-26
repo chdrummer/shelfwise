@@ -171,7 +171,7 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
         "description": "Halloween, Christmas and more. Each shows up on Home only during its season.",
         "needs": None if has_tmdb else "Add a TMDB API key in Settings to use this pack.",
         "rules": [_rule(lib, f"{p['name']} {noun}" if is_movie else p["name"],
-                        [{"type": "tmdb", "list": "keyword", "id": p["keyword"], "limit": 200}],
+                        [{"type": "tmdb", "list": "keyword", "id": p["keyword"], "limit": 500}],
                         sort="rating_desc",
                         season={"enabled": True, "start": p["start"], "end": p["end"], "outside": "hide", "pin": True})
                   for p in PRESETS],

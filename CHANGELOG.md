@@ -35,6 +35,12 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 
 - Fixed: a finishing build could pull you back to the Collections page and lose edits you hadn't saved.
 
+- **Failed builds are tried again.** If a scheduled build fails, or one of its lists can't be read, Shelfwise tries again after 15 minutes, 1 hour and 3 hours instead of waiting for the next day. If Plex itself isn't answering, scheduled builds wait until it does.
+
+- Fixed: Trakt lists, watchlists and charts stopped at 100 titles. Shelfwise now reads all of a list, up to 20,000 titles, and list links and My lists have a “How many” box if you want fewer.
+
+- Fixed: TMDB keyword collections only checked the 50 most popular titles, with no setting shown. They now check 500, and you can choose up to 2,000. Existing ones are raised to 500 once. TMDB charts can also go up to 2,000 (they stopped at 400).
+
 ## 0.3.0 (2026-12-25)
 
 - **Top rated by year, decade and genre, and popular by genre.** Four new starter packs, built on IMDb searches (no key needed):

@@ -88,6 +88,11 @@ def _tmdb_row(r: dict) -> dict:
             "year": int(date[:4]) if date[:4].isdigit() else None}
 
 
+TMDB_MAX_PAGES = 100  # 20 titles a page
+# How many titles to check when the collection doesn't say (the editor starts with the same numbers).
+TMDB_DEFAULT_LIMIT = {"keyword": 500, "discover": 250}
+
+
 def _id_from(value) -> str:
     m = re.search(r"(\d+)", str(value))
     if not m:
@@ -98,7 +103,7 @@ def _id_from(value) -> str:
 def tmdb(source: dict, media: str, key: str) -> list[dict]:
     m = "tv" if media == "show" else "movie"
     kind = source.get("list", "trending_week")
-    limit = int(source.get("limit") or 50)
+    limit = int(source.get("limit") or TMDB_DEFAULT_LIMIT.get(kind, 50))
     out: list[dict] = []
     with _tmdb_client(key) as c:
         def get(path, **params):
@@ -113,7 +118,7 @@ def tmdb(source: dict, media: str, key: str) -> list[dict]:
         if kind in TMDB_LISTS:
             path = TMDB_LISTS[kind][1].format(m=m)
             page = 1
-            while len(out) < limit and page <= 20:
+            while len(out) < limit and page <= TMDB_MAX_PAGES:
                 data = get(path, page=page)
                 out.extend(_tmdb_row(r) for r in data.get("results", []))
                 if page >= data.get("total_pages", 1):
@@ -138,7 +143,7 @@ def tmdb(source: dict, media: str, key: str) -> list[dict]:
                     raise SourceError(f"TMDB has no keyword called “{kid}”.")
                 kid = str((exact or found)[0]["id"])
             page = 1
-            while len(out) < limit and page <= 20:
+            while len(out) < limit and page <= TMDB_MAX_PAGES:
                 data = get(f"/discover/{m}", with_keywords=_id_from(kid),
                            sort_by="popularity.desc", page=page)
                 out.extend(_tmdb_row(r) for r in data.get("results", []))
@@ -262,7 +267,7 @@ def _discover(get, s: dict, m: str, limit: int) -> list[dict]:
         if re.fullmatch(r"[a-z_]+(\.(gte|lte))?", str(k)) and k not in ("page", "api_key", "language"):
             params[k] = ",".join(map(str, v)) if isinstance(v, list) else str(v).lower() if isinstance(v, bool) else str(v)
     out, page = [], 1
-    while len(out) < limit and page <= 100:
+    while len(out) < limit and page <= TMDB_MAX_PAGES:
         data = get(f"/discover/{m}", page=page, **params)
         out.extend(_tmdb_row(r) for r in data.get("results", []))
         if page >= min(data.get("total_pages", 1), 500):
@@ -453,7 +458,34 @@ def _trakt_headers(client_id: str, auth: bool = False) -> dict:
     return h
 
 
+TRAKT_PAGE = 250       # the most Trakt sends per request
+TRAKT_CEILING = 20000  # safety stop
+
+
 def _trakt_get(path: str, headers: dict, params: dict) -> list:
+    return _trakt_page(path, headers, params)[0]
+
+
+def _trakt_all(path: str, headers: dict, params: dict, want: Optional[int]) -> list:
+    """Every page of a Trakt list, or as many as `want` needs. Without asking, Trakt sends only the first 100."""
+    want = min(want or TRAKT_CEILING, TRAKT_CEILING)
+    size = min(want, TRAKT_PAGE)
+    out, page, last = [], 1, None
+    while True:
+        rows, pages = _trakt_page(path, headers, {**params, "limit": size, **({"page": page} if page > 1 else {})})
+        if rows and rows == last:
+            return out[:want]  # the same page again: stop rather than loop
+        out.extend(rows)
+        last = rows
+        # no page count sent: a page of 100 or more (or a full one) may have more after it
+        more = page < pages if pages is not None else len(rows) >= min(size, 100)
+        if not rows or not more or len(out) >= want:
+            return out[:want]
+        page += 1
+
+
+def _trakt_page(path: str, headers: dict, params: dict) -> tuple[list, Optional[int]]:
+    """One request: (rows, how many pages there are, if Trakt says)."""
     r = httpx.get(f"https://api.trakt.tv{path}", headers=headers, params=params, timeout=TIMEOUT)
     if r.status_code == 401:
         raise SourceError("Trakt wants you signed in for this (Settings → Trakt), or the Client ID is wrong.")
@@ -465,7 +497,8 @@ def _trakt_get(path: str, headers: dict, params: dict) -> list:
         raise SourceError("Trakt says this account has hit its list limit.")
     r.raise_for_status()
     data = r.json()
-    return data if isinstance(data, list) else []
+    pages = r.headers.get("x-pagination-page-count", "")
+    return (data if isinstance(data, list) else []), (int(pages) if pages.isdigit() else None)
 
 
 def _trakt_rows(data: list, one: str) -> list[dict]:
@@ -491,18 +524,18 @@ def trakt(source: dict, media: str, client_id: str) -> list[dict]:
         raise SourceError("Add a Trakt Client ID in Settings to use Trakt lists.")
     kind = "shows" if media == "show" else "movies"
     one = "show" if media == "show" else "movie"
-    limit = int(source.get("limit") or (100 if source.get("personal") or source.get("url") else 50))
+    limit = int(source["limit"]) if source.get("limit") else None  # lists: all of it unless told otherwise
     personal = source.get("personal")
     if personal:
         if personal not in TRAKT_PERSONAL:
             raise SourceError(f"Unknown Trakt option '{personal}'.")
         h = _trakt_headers(client_id, auth=True)
         if personal == "recommendations":
-            data = _trakt_get(f"/recommendations/{kind}", h, {"limit": min(limit, 100), "ignore_collected": "false"})
+            data = _trakt_get(f"/recommendations/{kind}", h, {"limit": min(limit or 100, 100), "ignore_collected": "false"})
         elif personal == "watchlist":
-            data = _trakt_get(f"/sync/watchlist/{kind}/rank", h, {})
+            data = _trakt_all(f"/sync/watchlist/{kind}/rank", h, {}, limit)
         else:
-            data = _trakt_get(f"/sync/collection/{kind}", h, {})
+            data = _trakt_all(f"/sync/collection/{kind}", h, {}, limit)
         return _trakt_rows(data, one)[:limit]
     if source.get("url") or source.get("list_slug"):
         if source.get("list_slug"):
@@ -515,17 +548,17 @@ def trakt(source: dict, media: str, client_id: str) -> list[dict]:
         # Signed in, your own private lists work too.
         h = _trakt_headers(client_id, auth=_signed_in())
         path = f"/users/{user}/watchlist/{kind}/rank" if watch else f"/users/{user}/lists/{slug}/items/{one}"
-        return _trakt_rows(_trakt_get(path, h, {}), one)[:limit]
+        return _trakt_rows(_trakt_all(path, h, {}, limit), one)[:limit]
     chart = source.get("chart", "trending")
     if chart not in TRAKT_CHARTS and not TRAKT_PERIOD_CHART.match(chart):
         raise SourceError(f"Unknown Trakt chart '{chart}'.")
     if chart == "boxoffice" and media == "show":
         raise SourceError("Trakt's box office chart is movies only.")
-    params = {"limit": min(limit, 100)}
+    params = {}
     for k, v in (source.get("filters") or {}).items():
         if k in TRAKT_FILTERS and v not in (None, "", []):
             params[k] = ",".join(str(x).strip() for x in v) if isinstance(v, list) else str(v).replace(" ", "")
-    return _trakt_rows(_trakt_get(f"/{kind}/{chart}", _trakt_headers(client_id), params), one)[:limit]
+    return _trakt_rows(_trakt_all(f"/{kind}/{chart}", _trakt_headers(client_id), params, limit or 50), one)
 
 
 def trakt_my_lists(client_id: str) -> list[dict]:

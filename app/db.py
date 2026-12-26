@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS collections (
     updated REAL,
     last_run REAL,
     last_status TEXT,
-    last_message TEXT
+    last_message TEXT,
+    fails INTEGER DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -39,6 +40,8 @@ def connect(path=None) -> sqlite3.Connection:
             _conn = sqlite3.connect(str(path or config.DB_PATH), check_same_thread=False)
             _conn.row_factory = sqlite3.Row
             _conn.executescript(SCHEMA)
+            if "fails" not in [r["name"] for r in _conn.execute("PRAGMA table_info(collections)")]:
+                _conn.execute("ALTER TABLE collections ADD COLUMN fails INTEGER DEFAULT 0")  # made before 0.3.1
             _conn.commit()
         return _conn
 
@@ -87,6 +90,7 @@ def _row_to_dict(row) -> dict:
         "last_run": row["last_run"],
         "last_status": row["last_status"],
         "last_message": row["last_message"],
+        "fails": row["fails"] or 0,
     }
 
 
@@ -133,13 +137,16 @@ def delete_collection(cid: int) -> None:
         c.commit()
 
 
-def record_run(cid: int, status: str, message: str) -> None:
+def record_run(cid: int, status: str, message: str, failed: Optional[bool] = None) -> None:
+    """`failed` (default: status is "error") counts failures in a row, for retries."""
+    failed = status == "error" if failed is None else failed
     now = time.time()
     with _lock:
         c = connect()
         c.execute(
-            "UPDATE collections SET last_run=?, last_status=?, last_message=? WHERE id=?",
-            (now, status, message, cid),
+            "UPDATE collections SET last_run=?, last_status=?, last_message=?, "
+            "fails=CASE WHEN ? THEN COALESCE(fails, 0) + 1 ELSE 0 END WHERE id=?",
+            (now, status, message, 1 if failed else 0, cid),
         )
         c.execute(
             "INSERT INTO runs(collection_id,started,status,message) VALUES(?,?,?,?)",
