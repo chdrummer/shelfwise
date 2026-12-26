@@ -273,7 +273,9 @@ def get_settings():
             "trakt_client_id": mask(db.get_setting("trakt_client_id", "")),
             "trakt_client_secret": mask(db.get_setting("trakt_client_secret", "")),
             "mdblist_key": mask(db.get_setting("mdblist_key", "")),
-            "watch_region": db.get_setting("watch_region") or "US"}
+            "watch_region": db.get_setting("watch_region") or "US",
+            "default_poster": rules.default_poster(),
+            "default_poster_set": bool(db.get_setting("default_poster"))}
 
 
 @app.post("/api/settings")
@@ -286,6 +288,9 @@ def save_settings(body: dict = Body(...)):
             db.set_setting(k, v or None)
     if body.get("watch_region"):
         db.set_setting("watch_region", str(body["watch_region"]).upper()[:2])
+    if isinstance(body.get("default_poster"), dict):
+        import json
+        db.set_setting("default_poster", json.dumps(rules.clean_default_poster(body["default_poster"])))
     return get_settings()
 
 
@@ -689,9 +694,16 @@ def list_collections():
     return db.list_collections()
 
 
+def _with_default_poster(r: dict) -> dict:
+    """Collections sent without a poster (Kometa import, the API) start with the default look."""
+    if isinstance(r, dict) and not (r.get("poster") or {}).get("style"):
+        r = {**r, "poster": rules.default_poster()}
+    return r
+
+
 @app.post("/api/collections")
 def create_collection(body: dict = Body(...)):
-    rule = rules.normalize(body.get("rule", body))
+    rule = rules.normalize(_with_default_poster(body.get("rule", body)))
     existing = [c for c in db.list_collections()
                 if c["rule"]["name"].lower() == rule["name"].lower() and c["rule"]["library"] == rule["library"]]
     if existing:
@@ -712,7 +724,7 @@ def create_bulk(body: dict = Body(...)):
     have = {(c["rule"]["library"], c["rule"]["name"].lower()) for c in db.list_collections()}
     for r in body.get("rules", []):
         try:
-            rule = rules.normalize(r)
+            rule = rules.normalize(_with_default_poster(r))
         except rules.RuleError as e:
             skipped.append({"name": r.get("name"), "reason": str(e)})
             continue

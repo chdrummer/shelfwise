@@ -161,3 +161,21 @@ def test_popular_by_genre_pack(client):
     assert rules["Popular in Horror"]["limit"] == 250 and rules["Popular in Horror"]["schedule"] == "daily"
     assert rules["Popular in Western"]["schedule"] == "weekly"
     assert "genre.not" not in rules["Popular in Documentary"]["sources"][0]["search"]
+
+
+def test_default_poster(client):
+    st = client.get("/api/settings").json()
+    assert st["default_poster"] == {"style": "none"} and not st["default_poster_set"]
+    # bad styles are cleaned: only looks that work for any collection
+    r = client.post("/api/settings", json={"default_poster": {"style": "mediux"}}).json()
+    assert r["default_poster"] == {"style": "none"}
+    r = client.post("/api/settings", json={"default_poster": {"style": "title", "font": "classic", "upload_id": "x"}}).json()
+    assert r["default_poster"] == {"style": "title", "color": "auto", "font": "classic"} and r["default_poster_set"]
+    # collections sent without a poster (Kometa import, the API) get the default
+    base = {"library": "1", "sources": [{"type": "plex", "filters": {"decade": 1980}}]}
+    client.post("/api/collections/bulk", json={"rules": [dict(base, name="Imported")]})
+    client.post("/api/collections", json={"rule": dict(base, name="Via API")})
+    # ones that chose a look keep it
+    client.post("/api/collections", json={"rule": dict(base, name="Chosen", poster={"style": "mosaic"})})
+    got = {c["rule"]["name"]: c["rule"]["poster"]["style"] for c in client.get("/api/collections").json()}
+    assert got == {"Imported": "title", "Via API": "title", "Chosen": "mosaic"}

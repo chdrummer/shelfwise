@@ -418,6 +418,7 @@ async function viewHome() {
   $$("[data-lib]", app).forEach((b) => (b.onclick = () => { setLib(b.dataset.lib); homeFilter = "all"; homeSearch = ""; viewHome(); }));
   $$("[data-filter]", app).forEach((b) => (b.onclick = () => { homeFilter = b.dataset.filter; viewHome(); }));
   if ($("#posters-all")) $("#posters-all").onclick = postersModal;
+  if (S.openPosters) { S.openPosters = false; if (mine.length) postersModal(); else toast("No collections in this library yet"); }
   if ($("#build-drafts")) $("#build-drafts").onclick = async () => {
     const withArr = mine.filter((c) => c.rule.draft && c.rule.arr && c.rule.arr.add_missing).length;
     const ok = await confirmBox(`Build ${counts.draft} drafts?`, `They'll be built one after another in the background${counts.draft > 20 ? ", which can take a while" : ""}. You can keep using the app.${withArr ? ` ${withArr} of them also send missing titles to Radarr/Sonarr.` : ""}`, "Build them");
@@ -743,7 +744,8 @@ function posterEditor(box, ruleOrHolder, getRule, { allowUpload = true, allowTex
 async function postersModal() {
   const mine = S.collections.filter((c) => c.rule.library === S.lib).sort(byPlexOrder);
   const sample = clone((mine.find((c) => !c.rule.draft) || mine[0]).rule);
-  const holder = { poster: { style: "mosaic", color: "auto", font: "bold" } };
+  const def = await defaultPoster();
+  const holder = { poster: def.style !== "none" ? def : { style: "mosaic", color: "auto", font: "bold" } };
   const built = mine.filter((c) => !c.rule.draft).length;
   modal(`<h2>Posters for every collection</h2>
     <p class="muted small">Gives all ${mine.length} collections in ${esc(S.libs.find((l) => l.key === S.lib)?.title || "")} the same look. Each poster uses its own collection's name and contents. Preview shown for “${esc(sample.name)}”.</p>
@@ -1194,11 +1196,19 @@ const NEW_SOURCES = {
   items: { label: "Hand-pick titles", hint: "Choose exactly what goes in", make: () => ({ type: "items", keys: [], titles: {} }) },
 };
 
+async function defaultPoster() {
+  if (!S.defPoster) {
+    try { const st = await api("GET", "/api/settings"); S.defPoster = st.default_poster || { style: "none" }; S.defPosterSet = !!st.default_poster_set; }
+    catch { S.defPoster = { style: "none" }; S.defPosterSet = false; }
+  }
+  return clone(S.defPoster);
+}
+
 async function viewEditor(id, params) {
   let row = null, rule;
   if (id === "new") {
     rule = { name: "", library: params.get("lib") || S.lib, sources: [NEW_SOURCES.plex.make()], filters: {}, sort: "title",
-      limit: null, mode: "sync", schedule: "daily", enabled: true, summary: "", sort_title: "", visibility: {}, poster: { style: "none" } };
+      limit: null, mode: "sync", schedule: "daily", enabled: true, summary: "", sort_title: "", visibility: {}, poster: await defaultPoster() };
   } else {
     row = await api("GET", `/api/collections/${id}`);
     rule = clone(row.rule);
@@ -1633,6 +1643,8 @@ async function viewPacks() {
   app.innerHTML = `<div class="loading"><span class="spinner"></span></div>`;
   const [packs, cols] = await Promise.all([api("GET", `/api/starter-packs/${S.lib}`), api("GET", "/api/collections")]);
   const have = new Set(cols.filter((c) => c.rule.library === S.lib).map((c) => c.rule.name.toLowerCase()));
+  const def = await defaultPoster();
+  const packDef = S.defPosterSet ? def : { style: "mosaic", color: "auto", font: "bold" };  // never set: packs keep Mosaic
   const libName = S.libs.find((l) => l.key === S.lib)?.title || "";
   app.innerHTML = `
     <div class="page-head"><div><a href="#/new" class="small">← New collection</a><h1>Starter packs</h1><p class="muted" style="margin:0">Built from what's actually in ${esc(libName)}. Untick anything you don't want, peek at any of them, then add.</p></div></div>
@@ -1647,7 +1659,7 @@ async function viewPacks() {
       }).join("")}</div></div>`).join("")}
     <div class="bottom-bar"><span id="sel-count" class="muted">Nothing selected</span><span class="spacer"></span>
       <label class="field" style="display:flex;align-items:center;gap:8px;margin:0"><span style="margin:0">Posters</span>
-        <select id="pack-poster" style="width:auto"><option value="none">Leave as is</option><option value="mosaic" selected>Mosaic</option><option value="spotlight">Spotlight</option><option value="title">Title card</option></select></label>
+        <select id="pack-poster" style="width:auto">${[["none", "Leave as is"], ["mosaic", "Mosaic"], ["spotlight", "Spotlight"], ["title", "Title card"]].map(([v, l]) => `<option value="${v}" ${v === packDef.style ? "selected" : ""}>${l}</option>`).join("")}</select></label>
       <label class="check"><input type="checkbox" id="build-now" checked> Build them in Plex now</label>
       <button class="primary" id="add-packs" disabled>Add</button></div>`;
   wireLibTabs(viewPacks);
@@ -1669,7 +1681,7 @@ async function viewPacks() {
     $$(".pack").forEach((el) => $$("[data-r]:checked", el).forEach((c) => chosen.push(packs[el.dataset.pack].rules[c.dataset.r])));
     const build = $("#build-now").checked;
     const ps = $("#pack-poster").value;
-    chosen.forEach((r) => (r.poster = { style: ps, color: "auto", font: "bold" }));
+    chosen.forEach((r) => (r.poster = ps === packDef.style ? clone(packDef) : { style: ps, color: "auto", font: "bold" }));
     e.target.disabled = true; e.target.innerHTML = `<span class="spinner"></span> ${build ? "Building…" : "Adding…"}`;
     try {
       const r = await api("POST", "/api/collections/bulk", { rules: chosen, build });
@@ -1945,6 +1957,7 @@ async function traktSignIn() {
 
 const SETTINGS_SECTIONS = [
   ["plex", "Plex & libraries", '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'],
+  ["posters", "Posters", '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="m5 16 4-4 3 3 3-3 4 4"/>'],
   ["lists", "List services", '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>'],
   ["arr", "Radarr & Sonarr", '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>'],
   ["backup", "Backup & import", '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/>'],
@@ -1952,9 +1965,35 @@ const SETTINGS_SECTIONS = [
 ];
 const navIcon = (paths) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 
+function wireDefaultPoster(settings) {
+  const holder = { poster: clone(settings.default_poster || { style: "none" }) };
+  const cols = S.collections || [];
+  const sample = cols.find((c) => c.rule.library === S.lib && !c.rule.draft) || cols.find((c) => !c.rule.draft);
+  const sampleRule = sample ? clone(sample.rule)
+    : { name: "Sample Collection", library: S.lib, sources: [NEW_SOURCES.plex.make()], filters: {}, sort: "title" };
+  posterEditor($("#defpost-ui"), holder, () => ({ ...sampleRule, poster: holder.poster }), { allowUpload: false, allowText: false });
+  const save = async () => {
+    const r = await api("POST", "/api/settings", { default_poster: holder.poster });
+    S.defPoster = r.default_poster; S.defPosterSet = true;
+  };
+  $("#defpost-save").onclick = async (e) => {
+    e.target.disabled = true;
+    try { await save(); toast("Default poster saved"); } catch (err) { toast(err.message, true); }
+    e.target.disabled = false;
+  };
+  $("#defpost-all").onclick = async () => {
+    if (holder.poster.style === "none") { toast("Pick a poster style first", true); return; }
+    try { await save(); } catch (err) { toast(err.message, true); return; }
+    S.openPosters = true;
+    location.hash = "#/";
+  };
+}
+
 async function viewSettings(want) {
   const sec = SETTINGS_SECTIONS.some(([id]) => id === want) ? want : (store.get("sw-settings", "plex"));
-  const [settings, runs] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/runs")]);
+  const [settings, runs, cols] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/runs"),
+    S.collections ? Promise.resolve(S.collections) : api("GET", "/api/collections")]);
+  S.collections = cols;
   const st = S.status;
   app.innerHTML = `
     <div class="page-head"><h1>Settings</h1></div>
@@ -1969,6 +2008,12 @@ async function viewSettings(want) {
     <div class="card stack"><h3>Libraries</h3><p class="small muted" style="margin:0">Pick which Plex libraries ${esc(APP())} shows.</p><div id="lib-picker"></div>
       ${st.connected ? `<div class="row" style="gap:12px;flex-wrap:wrap;align-items:center"><button type="button" id="lib-refresh">Refresh libraries</button>
         <span class="small muted">${esc(APP())} keeps up with Plex on its own. Use this if something you just changed in Plex (like marking a movie unwatched) isn't showing yet.</span></div>` : ""}</div>
+</section><section class="settings-sec" data-sec="posters">
+    <div class="card stack"><h3>Default poster</h3>
+      <p class="small muted" style="margin:0">New collections start with this look: ones you make, starter packs and Kometa imports. You can still change it on any collection. Automatic franchises keep their own setting.</p>
+      <div id="defpost-ui"></div>
+      <div class="row end"><button id="defpost-all">Use it on every collection…</button><button class="primary" id="defpost-save">Save default</button></div>
+    </div>
 </section><section class="settings-sec" data-sec="lists">
     <div class="card stack"><h3>List services</h3>
       ${keyField("s-tmdb", "tmdb", 'TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a>', settings.tmdb_key, "Not set")}
@@ -2018,6 +2063,7 @@ async function viewSettings(want) {
 
     </section></div></div>`;
   wireKeyTests(app);
+  wireDefaultPoster(settings);
   const showSec = (id) => {
     $$(".settings-sec", app).forEach((el) => (el.hidden = el.dataset.sec !== id));
     $$("[data-secbtn]", app).forEach((el) => { el.classList.toggle("on", el.dataset.secbtn === id); if (el.dataset.secbtn === id) el.setAttribute("aria-current", "page"); else el.removeAttribute("aria-current"); });

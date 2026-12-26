@@ -9,6 +9,9 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 - **Settings in sections.** Plex & libraries, List services, Radarr & Sonarr, Backup & import, and Activity & logs, with a sidebar on computers and tabs on phones. Links elsewhere in the app open the right section.
   <!-- app: link=#/settings label="Open Settings" icon=list text="Settings is split into five sections, with a sidebar on computers and tabs on phones." -->
 
+- **Default poster.** Settings has a new Posters section where you pick the look new collections start with: ones you make, starter packs and Kometa imports. "Use it on every collection" gives your existing collections the same look. Automatic franchises keep their own poster setting.
+  <!-- app: link=#/settings/posters label="Set a default poster" icon=poster text="Pick the poster look new collections start with, in Settings > Posters." -->
+
 - **A title Plex won't remove no longer fails the build.** If Plex refuses to take a title out of a collection (usually a movie that was replaced or is in Plex's trash), Shelfwise tries once more, skips it, finishes the rest and names it in the build result.
 
 ## 0.3.0 (2026-12-25)

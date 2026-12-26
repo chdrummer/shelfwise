@@ -214,6 +214,30 @@ def preview(rule: dict, backend: Backend, settings: dict) -> dict:
     }
 
 
+DEFAULT_POSTER_STYLES = ("none", "mosaic", "spotlight", "title")
+
+
+def default_poster() -> dict:
+    """The poster look new collections start with (Settings > Posters)."""
+    import json
+    try:
+        p = json.loads(db.get_setting("default_poster") or "{}")
+    except ValueError:
+        p = {}
+    return clean_default_poster(p)
+
+
+def clean_default_poster(p: dict) -> dict:
+    p = p if isinstance(p, dict) else {}
+    out = {"style": p.get("style") if p.get("style") in DEFAULT_POSTER_STYLES else "none"}
+    if out["style"] != "none":
+        out["color"] = str(p.get("color") or "auto")[:20]
+        out["font"] = str(p.get("font") or "bold")[:20]
+        if p.get("subtitle"):
+            out["subtitle"] = str(p["subtitle"])[:80]
+    return out
+
+
 def settings_dict() -> dict:
     return {"tmdb_key": db.get_setting("tmdb_key", ""),
             "trakt_client_id": db.get_setting("trakt_client_id", ""),
