@@ -2,6 +2,11 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
 
+## 0.3.2 (unreleased)
+
+- **Titles you delete from Radarr or Sonarr stay deleted.** Shelfwise remembers what it has sent or found there, and doesn't send a title again after you remove it. It also skips anything on Radarr's or Sonarr's own exclusion list. To send one again, tick “Also send ones I've deleted” when you press Send in a preview, or use “Forget them” in Settings › Radarr & Sonarr.
+  <!-- app: link=#/settings/arr label="See it in Settings" icon=refresh title="Deleted titles stay deleted" text="Titles you delete from Radarr or Sonarr aren't sent again by the next build." -->
+
 ## 0.3.1 (2026-12-26)
 
 - **Pick when builds run.** Settings has a new Schedule section. Daily builds run at the time you choose (4:00 AM unless you change it), weekly ones on the day you pick, and "every 6 hours" lines up with that time. If the server was off, it catches up once when it's back. It uses the container's `TZ` time zone, and shows the container's clock so you can check it. Before, "every day" meant 24 hours after the last build, so the time drifted.

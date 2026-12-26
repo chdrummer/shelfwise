@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
-from . import config, db, franchises, poster_service, rules, schedule
+from . import arr_memory, config, db, franchises, poster_service, rules, schedule
 from .backend import Backend
 
 KIND = "shelfwise-backup"
@@ -62,6 +62,8 @@ def export(backend: Optional[Backend], include_secrets: bool = False) -> dict:
         v = db.get_setting(k)
         if v is not None:
             settings[k] = v
+    if db.get_setting(arr_memory.KEY):
+        settings[arr_memory.KEY] = db.get_setting(arr_memory.KEY)
     auto = auto_settings()
     settings["auto_backup"] = {k: auto[k] for k in AUTO_DEFAULTS}
     # Automatic franchises, per library (with the ones you removed, so they stay gone)
@@ -229,6 +231,8 @@ def restore(data: dict, backend: Optional[Backend], mode: str = "merge", with_se
             applied.append(PLAIN_SETTINGS["watch_region"])
         if isinstance(st.get("franchises"), list) and _restore_franchises(st["franchises"], old_libs, libs, mode == "replace"):
             applied.append("automatic franchises")
+        if isinstance(st.get(arr_memory.KEY), dict) and arr_memory.restore(st[arr_memory.KEY]):
+            applied.append("titles already sent to Radarr and Sonarr")
         if isinstance(st.get("auto_backup"), dict):
             set_auto(st["auto_backup"])
             applied.append("automatic backups")

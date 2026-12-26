@@ -548,6 +548,17 @@ def arr_save(body: dict = Body(...)):
     return arr.save_settings(service, body.get("values") or {})
 
 
+@app.post("/api/arr/forget")
+def arr_forget(body: dict = Body(...)):
+    """Forget which titles were sent, so ones deleted from Radarr/Sonarr can be sent again."""
+    from . import arr, arr_memory
+    service = body.get("service")
+    if service not in arr.SERVICES:
+        raise HTTPException(400, "Unknown service.")
+    arr_memory.forget(service)
+    return arr.public_settings(service)
+
+
 @app.post("/api/arr/test")
 def arr_test(body: dict = Body(...)):
     from . import arr
@@ -575,7 +586,7 @@ def arr_send(body: dict = Body(...)):
         rows = [r for r in rows if str(r.get("tmdb") or r.get("imdb") or r.get("tvdb")) in want]
     if not rows:
         raise HTTPException(400, "This collection has no missing titles to send.")
-    opts = {**rule["arr"], "max": int(body.get("max") or len(rows))}
+    opts = {**rule["arr"], "max": int(body.get("max") or len(rows)), "resend": bool(body.get("resend"))}
     try:
         out = arr.add_missing(lib.type if lib else "movie", rows, opts)
     except arr.ArrError as e:
@@ -1197,6 +1208,8 @@ def startup():
     global _scheduler
     db.connect()
     rules.upgrade_saved_rules()
+    from . import arr_memory
+    arr_memory.learn_from_log()
     db.clean_messages(log_files.clean)  # results saved by older versions could hold an API key
     if not getattr(app.state, "no_scheduler", False):
         def warm():

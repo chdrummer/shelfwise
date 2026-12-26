@@ -7,7 +7,7 @@ from typing import Optional
 
 import httpx
 
-from . import config, db
+from . import arr_memory, config, db
 
 log = logging.getLogger("shelfwise.arr")
 
@@ -66,7 +66,7 @@ def public_settings(service: str) -> dict:
     s = get_settings(service)
     key = s.get("api_key") or ""
     return {**s, "api_key": (key[:4] + "…" + key[-4:]) if len(key) > 10 else ("set" if key else ""),
-            "configured": configured(service)}
+            "configured": configured(service), "remembered": arr_memory.count(service)}
 
 
 def configured(service: str) -> bool:
@@ -173,11 +173,24 @@ def _tmdb_to_tvdb(tmdb_id: str) -> Optional[str]:
     return None
 
 
+def _exclusions(c: Client) -> set:
+    """Titles on Radarr/Sonarr's own exclusion list ("Add List Exclusion" when deleting)."""
+    try:
+        rows = c.get("/exclusions" if c.service == "radarr" else "/importlistexclusion") or []
+        return {i for x in rows if isinstance(x, dict)
+                for i in arr_memory.ids(tmdb=x.get("tmdbId"), tvdb=x.get("tvdbId"))}
+    except Exception as e:  # not worth failing a build over
+        log.info("Couldn't read %s's exclusion list: %s", label(c.service), e)
+        return set()
+
+
 def add_missing(lib_type: str, rows: list[dict], options: Optional[dict] = None, transport=None) -> dict:
     """Send titles to Radarr (movies) or Sonarr (shows).
 
     rows: [{tmdb, imdb, tvdb, title, year}]. options may override quality_profile_id, root_folder
     and search, and set max (titles per call). Returns counts and per-title results.
+
+    Titles you deleted from Radarr/Sonarr aren't sent again unless options has resend.
     """
     service = service_for(lib_type)
     options = options or {}
@@ -190,7 +203,7 @@ def add_missing(lib_type: str, rows: list[dict], options: Optional[dict] = None,
     if not s.get("quality_profile_id") or not s.get("root_folder"):
         raise ArrError(f"Pick a quality profile and root folder for {label(service)} in Settings.")
     limit = int(options.get("max") or DEFAULT_MAX_PER_BUILD)
-    out = {"service": service, "added": [], "existing": [], "not_found": [], "failed": [], "skipped": 0}
+    out = {"service": service, "added": [], "existing": [], "not_found": [], "failed": [], "skipped": 0, "removed": []}
 
     # de-duplicate the rows themselves
     seen, unique = set(), []
@@ -206,23 +219,41 @@ def add_missing(lib_type: str, rows: list[dict], options: Optional[dict] = None,
             tag = _tag_id(c, s.get("tag", ""))
         except ArrError as e:
             log.warning("Couldn't create tag: %s", e)
-        if service == "radarr":
-            have_tmdb = {str(m.get("tmdbId")) for m in c.get("/movie") or []}
-        else:
-            series = c.get("/series") or []
-            have_tvdb = {str(x.get("tvdbId")) for x in series}
-            have_tmdb = {str(x.get("tmdbId")) for x in series if x.get("tmdbId")}
+        def ids_of(x: dict) -> set:
+            return arr_memory.ids(tmdb=x.get("tmdbId"), imdb=x.get("imdbId"), tvdb=x.get("tvdbId"))
+
+        have: dict = {}   # id -> every id of that title, for all titles there now
+        noted: list = []  # titles to remember
+        for x in c.get("/movie" if service == "radarr" else "/series") or []:
+            these = ids_of(x)
+            have.update((i, these) for i in these)
+            if tag and tag in (x.get("tags") or []):
+                noted.append(these)  # sent by Shelfwise earlier
+        arr_memory.remember(service, noted)
+        gone = set() if options.get("resend") else (arr_memory.known(service) | _exclusions(c)) - set(have)
+
+        def known_title(these: set, name: str) -> bool:
+            """Already there, or removed by you: nothing to send."""
+            hit = next((i for i in these if i in have), None)
+            if hit:
+                arr_memory.remember(service, [these | have[hit]])
+                out["existing"].append(name)
+                return True
+            if these & gone:
+                out["removed"].append(name)
+                return True
+            return False
 
         for r in unique:
             name = f"{r.get('title')} ({r['year']})" if r.get("year") else str(r.get("title"))
+            row_ids = arr_memory.ids(tmdb=r.get("tmdb"), imdb=r.get("imdb"), tvdb=r.get("tvdb"))
+            if known_title(row_ids, name):
+                continue
             if len(out["added"]) >= limit:
                 out["skipped"] += 1
                 continue
             try:
                 if service == "radarr":
-                    if r.get("tmdb") and str(r["tmdb"]) in have_tmdb:
-                        out["existing"].append(name)
-                        continue
                     if r.get("tmdb"):
                         movie = c.get("/movie/lookup/tmdb", tmdbId=int(r["tmdb"]))
                     elif r.get("imdb"):
@@ -235,7 +266,10 @@ def add_missing(lib_type: str, rows: list[dict], options: Optional[dict] = None,
                     if not movie or not movie.get("tmdbId"):
                         out["not_found"].append(name)
                         continue
-                    if str(movie["tmdbId"]) in have_tmdb or movie.get("id"):
+                    these = row_ids | ids_of(movie)
+                    if known_title(these, name):
+                        continue
+                    if movie.get("id"):
                         out["existing"].append(name)
                         continue
                     movie.update({
@@ -247,12 +281,13 @@ def add_missing(lib_type: str, rows: list[dict], options: Optional[dict] = None,
                         "addOptions": {"searchForMovie": bool(s.get("search", True))},
                     })
                     c.req("POST", "/movie", json=movie)
-                    have_tmdb.add(str(movie["tmdbId"]))
+                    have.update((i, these) for i in these)
+                    arr_memory.remember(service, [these])
                     out["added"].append(name)
                 else:
                     tvdb = r.get("tvdb") or _tmdb_to_tvdb(r.get("tmdb"))
-                    if (tvdb and str(tvdb) in have_tvdb) or (r.get("tmdb") and str(r["tmdb"]) in have_tmdb):
-                        out["existing"].append(name)
+                    row_ids |= arr_memory.ids(tvdb=tvdb)
+                    if known_title(row_ids, name):
                         continue
                     if tvdb:
                         found = c.get("/series/lookup", term=f"tvdb:{tvdb}")
@@ -266,7 +301,10 @@ def add_missing(lib_type: str, rows: list[dict], options: Optional[dict] = None,
                     if not show or not show.get("tvdbId"):
                         out["not_found"].append(name)
                         continue
-                    if str(show["tvdbId"]) in have_tvdb or show.get("id"):
+                    these = row_ids | ids_of(show)
+                    if known_title(these, name):
+                        continue
+                    if show.get("id"):
                         out["existing"].append(name)
                         continue
                     show.update({
@@ -283,7 +321,8 @@ def add_missing(lib_type: str, rows: list[dict], options: Optional[dict] = None,
                     if s.get("language_profile_id"):
                         show["languageProfileId"] = int(s["language_profile_id"])
                     c.req("POST", "/series", json=show)
-                    have_tvdb.add(str(show["tvdbId"]))
+                    have.update((i, these) for i in these)
+                    arr_memory.remember(service, [these])
                     out["added"].append(name)
             except ArrError as e:
                 if "already" in str(e).lower():
@@ -300,6 +339,8 @@ def summary(result: dict) -> str:
         bits.append(f"sent {len(result['added'])} to {name}")
     if result["existing"]:
         bits.append(f"{len(result['existing'])} already in {name}")
+    if result.get("removed"):
+        bits.append(f"{len(result['removed'])} not sent again (you removed them from {name})")
     if result["not_found"]:
         bits.append(f"{len(result['not_found'])} not found")
     if result["failed"]:

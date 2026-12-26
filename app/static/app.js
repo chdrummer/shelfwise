@@ -980,7 +980,13 @@ async function arrSettings() {
       </div>
       <div class="test-result small" data-result></div>
       <div class="arr-opts stack hidden" data-opts></div>
-      <div class="row end" style="margin-top:10px"><button class="primary" data-save>Save ${name}</button></div>`;
+      <div class="row end" style="margin-top:10px"><button class="primary" data-save>Save ${name}</button></div>
+      ${cur.configured ? `<p class="small muted" style="margin:10px 0 0">Titles you delete from ${name} aren't sent again.${cur.remembered ? ` ${esc(APP())} remembers ${cur.remembered.toLocaleString()} title${cur.remembered === 1 ? "" : "s"}. <button type="button" class="linkish" data-forget>Forget them</button>` : ""}</p>` : ""}`;
+    const forget = $("[data-forget]", box);
+    if (forget) forget.onclick = async () => {
+      if (!(await confirmBox(`Forget titles sent to ${name}?`, `Titles you've deleted from ${name} can then be sent again when a collection that sends missing titles builds. Useful if you've set up ${name} from scratch.`, "Forget them"))) return;
+      try { await api("POST", "/api/arr/forget", { service: svc }); toast("Forgotten"); arrSettings(); } catch (e) { toast(e.message, true); }
+    };
     const result = $("[data-result]", box), optsBox = $("[data-opts]", box);
     const drawOpts = (t) => {
       const sel = (v, list, key, label) => list.map((x) => `<option value="${esc(x[key])}" ${String(v) === String(x[key]) ? "selected" : ""}>${esc(x[label])}</option>`).join("");
@@ -1040,7 +1046,7 @@ function arrEditor(box, rule) {
         <label class="field"><span>Root folder</span><select data-a="root_folder"><option value="">Default</option></select></label>
       </div>
     </div>
-    <p class="small muted" style="margin:10px 0 0">Only titles from TMDB, Trakt or MDBList sources can be missing. Anything already in ${name} is skipped. Rebuilds started by a Radarr or Sonarr import don't send any.</p>`;
+    <p class="small muted" style="margin:10px 0 0">Only titles from TMDB, Trakt or MDBList sources can be missing. Anything already in ${name}, or that you've deleted from it, is skipped. Rebuilds started by a Radarr or Sonarr import don't send any.</p>`;
   let loaded = false;
   const loadChoices = async () => {
     if (loaded) return; loaded = true;
@@ -1065,9 +1071,10 @@ function arrEditor(box, rule) {
 async function sendMissing(rule, count) {
   const svc = libService(rule.library), name = ARR_NAME[svc];
   const ok = await confirmBox(`Send ${count} title${count === 1 ? "" : "s"} to ${name}?`,
-    `${name} adds anything it doesn't already have, using your default quality profile and folder${rule.arr && (rule.arr.quality_profile_id || rule.arr.root_folder) ? " (or this collection's choices)" : ""}. If searching is on in Settings, downloads may start right away.`, "Send");
+    `${name} adds anything it doesn't already have, using your default quality profile and folder${rule.arr && (rule.arr.quality_profile_id || rule.arr.root_folder) ? " (or this collection's choices)" : ""}. If searching is on in Settings, downloads may start right away.`, "Send",
+    `<label class="check"><input type="checkbox" name="resend"> Also send ones I've deleted from ${name}</label>`);
   if (!ok) return;
-  try { const r = await api("POST", "/api/arr/send", { rule, max: count }); toast(r.message[0].toUpperCase() + r.message.slice(1), !!r.failed.length); }
+  try { const r = await api("POST", "/api/arr/send", { rule, max: count, resend: !!ok.checks.resend }); toast(r.message[0].toUpperCase() + r.message.slice(1), !!r.failed.length); }
   catch (e) { toast(e.message, true); }
 }
 

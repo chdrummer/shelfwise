@@ -26,6 +26,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 | `app/starter_packs.py` | Starter packs and the Kometa defaults mapping |
 | `app/kometa_import.py` | Kometa YAML import |
 | `app/franchises.py` | Automatic franchise collections |
+| `app/arr.py`, `app/arr_memory.py` | Sending missing titles to Radarr/Sonarr, and remembering them so deleted ones aren't sent again |
 | `app/webhooks.py` | Radarr/Sonarr webhook rebuilds |
 | `app/posters.py`, `app/poster_service.py` | Poster generator and applying posters (including TPDb and MediUX) |
 | `app/schedule.py` | Build time of day, using the container's `TZ` |
