@@ -61,7 +61,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .spacer { flex: 1; }
 .stack > * + * { margin-top: 14px; }
 
-input[type=text], input[type=number], input[type=password], input[type=url], input[type=search], select, textarea {
+input[type=text], input[type=number], input[type=password], input[type=url], input[type=search], input[type=time], select, textarea {
   font: inherit; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 9px;
   padding: 8px 11px; width: 100%; }
 input:focus, select:focus, textarea:focus { outline: 2px solid rgba(242,169,59,.45); border-color: var(--accent); }
@@ -511,3 +511,5 @@ input[type=search]::-webkit-search-cancel-button { filter: grayscale(1) brightne
   .settings-nav a { flex: none; padding: 0 14px; border: 1px solid var(--line); border-radius: 99px; }
   .settings-nav a svg { display: none; }
 }
+
+input[type=time] { color-scheme: dark; max-width: 220px; }

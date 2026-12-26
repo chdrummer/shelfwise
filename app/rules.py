@@ -399,8 +399,9 @@ def _off_season(rule: dict, backend: Backend) -> dict:
 
 
 def due_collections(now: Optional[float] = None) -> list[int]:
-    from . import seasons
+    from . import schedule, seasons
     now = now or time.time()
+    plan = schedule.settings()
     out = []
     for row in db.list_collections():
         rule = row["rule"]
@@ -415,9 +416,10 @@ def due_collections(now: Optional[float] = None) -> list[int]:
                 continue
             if not live:
                 continue  # stays off; nothing to rebuild
-        interval = SCHEDULES.get(rule.get("schedule", "daily"))
-        if interval is None:
+        if rule.get("schedule", "daily") not in SCHEDULES or SCHEDULES[rule.get("schedule", "daily")] is None:
             continue
-        if row["last_run"] is None or now - row["last_run"] >= interval - 60:
+        slot = schedule.last_slot(rule.get("schedule", "daily"), now, plan)
+        # due once the set time has passed and it hasn't built since (catches up after downtime, once)
+        if row["last_run"] is None or row["last_run"] < slot:
             out.append(row["id"])
     return out

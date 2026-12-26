@@ -12,6 +12,9 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 - **Default poster.** Settings has a new Posters section where you pick the look new collections start with: ones you make, starter packs and Kometa imports. "Use it on every collection" gives your existing collections the same look. Automatic franchises keep their own poster setting.
   <!-- app: link=#/settings/posters label="Set a default poster" icon=poster text="Pick the poster look new collections start with, in Settings > Posters." -->
 
+- **Pick when builds run.** Settings has a new Schedule section. Daily builds run at the time you choose (4:00 AM unless you change it), weekly ones on the day you pick, and "every 6 hours" lines up with that time. If the server was off, it catches up once when it's back. It uses the container's `TZ` time zone, and shows the container's clock so you can check it. Before, "every day" meant 24 hours after the last build, so the time drifted.
+  <!-- app: link=#/settings/schedule label="Set a build time" icon=refresh text="Choose the time of day your collections build, in Settings > Schedule." -->
+
 - **A title Plex won't remove no longer fails the build.** If Plex refuses to take a title out of a collection (usually a movie that was replaced or is in Plex's trash), Shelfwise tries once more, skips it, finishes the rest and names it in the build result.
 
 ## 0.3.0 (2026-12-25)

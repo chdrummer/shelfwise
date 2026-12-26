@@ -1257,6 +1257,7 @@ async function viewEditor(id, params) {
         <div class="card stack"><h3>Keep it updated</h3>
           <div class="grid2"><label class="field"><span>Rebuild</span><select id="f-sched">${Object.entries(m.schedules).map(([k, v]) => `<option value="${k}" ${rule.schedule === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
           <label class="check" style="align-self:end;padding-bottom:9px"><input type="checkbox" id="f-enabled" ${rule.enabled ? "checked" : ""}> Enabled</label></div>
+          <p class="small muted" style="margin:0">Daily and weekly builds run at the time set in <a href="#/settings/schedule">Settings › Schedule</a>.</p>
           <div class="season-ed" id="season-ui"></div>
         </div>
         <div class="sticky-actions row end">
@@ -1958,12 +1959,38 @@ async function traktSignIn() {
 const SETTINGS_SECTIONS = [
   ["plex", "Plex & libraries", '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'],
   ["posters", "Posters", '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="m5 16 4-4 3 3 3-3 4 4"/>'],
+  ["schedule", "Schedule", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
   ["lists", "List services", '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>'],
   ["arr", "Radarr & Sonarr", '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>'],
   ["backup", "Backup & import", '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/>'],
   ["activity", "Activity & logs", '<path d="M3 12h4l3-8 4 16 3-8h4"/>'],
 ];
 const navIcon = (paths) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+
+function wireSchedule(sch) {
+  const tz = sch.time_zone;
+  const fmt = (iso, opts) => {
+    try { return new Date(iso).toLocaleString(undefined, { timeZone: tz, ...opts }); }
+    catch { return new Date(iso).toLocaleString(undefined, opts); }
+  };
+  const t12 = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); };
+  const six = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return [0, 6, 12, 18].map((k) => t12(`${(h + k) % 24}:${String(m).padStart(2, "0")}`)).join(", "); };
+  const draw = (s) => {
+    $("#sch-info").innerHTML = `The container's clock says <b>${esc(fmt(s.server_time, { weekday: "short", hour: "numeric", minute: "2-digit" }))}</b> (${esc(tz)}). If that's wrong, set <code>TZ</code> in the Unraid template.<br>
+      Next daily build: <b>${esc(fmt(s.next_daily, { weekday: "short", hour: "numeric", minute: "2-digit" }))}</b> · weekly: <b>${esc(fmt(s.next_weekly, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}</b> · every 6 hours: ${esc(six(s.build_time))}`;
+  };
+  draw(sch);
+  $("#sch-save").onclick = async (e) => {
+    e.target.disabled = true;
+    try {
+      const r = await api("POST", "/api/settings", { schedule: { build_time: $("#sch-time").value, build_day: Number($("#sch-day").value) } });
+      $("#sch-time").value = r.schedule.build_time;
+      draw(r.schedule);
+      toast(`Builds now run at ${t12(r.schedule.build_time)}`);
+    } catch (err) { toast(err.message, true); }
+    e.target.disabled = false;
+  };
+}
 
 function wireDefaultPoster(settings) {
   const holder = { poster: clone(settings.default_poster || { style: "none" }) };
@@ -2013,6 +2040,16 @@ async function viewSettings(want) {
       <p class="small muted" style="margin:0">New collections start with this look: ones you make, starter packs and Kometa imports. You can still change it on any collection. Automatic franchises keep their own setting.</p>
       <div id="defpost-ui"></div>
       <div class="row end"><button id="defpost-all">Use it on every collection…</button><button class="primary" id="defpost-save">Save default</button></div>
+    </div>
+</section><section class="settings-sec" data-sec="schedule">
+    <div class="card stack"><h3>Build time</h3>
+      <p class="small muted" style="margin:0">When collections set to rebuild every day, every week or every 6 hours are built. The Build button and Radarr/Sonarr updates still work any time. If the server is off at that time, it catches up once when it's back.</p>
+      <div class="grid2">
+        <label class="field"><span>Daily builds run at</span><input type="time" id="sch-time" value="${esc(settings.schedule.build_time)}" step="300"></label>
+        <label class="field"><span>Weekly builds run on</span><select id="sch-day">${settings.schedule.days.map((d, i) => `<option value="${i}" ${i === settings.schedule.build_day ? "selected" : ""}>${d}</option>`).join("")}</select></label>
+      </div>
+      <p class="small muted" id="sch-info" style="margin:0"></p>
+      <div class="row end"><button class="primary" id="sch-save">Save</button></div>
     </div>
 </section><section class="settings-sec" data-sec="lists">
     <div class="card stack"><h3>List services</h3>
@@ -2064,6 +2101,7 @@ async function viewSettings(want) {
     </section></div></div>`;
   wireKeyTests(app);
   wireDefaultPoster(settings);
+  wireSchedule(settings.schedule);
   const showSec = (id) => {
     $$(".settings-sec", app).forEach((el) => (el.hidden = el.dataset.sec !== id));
     $$("[data-secbtn]", app).forEach((el) => { el.classList.toggle("on", el.dataset.secbtn === id); if (el.dataset.secbtn === id) el.setAttribute("aria-current", "page"); else el.removeAttribute("aria-current"); });

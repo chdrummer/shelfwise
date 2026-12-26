@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from .sources import external
 from .sources import imdb as imdb_source
 
+from . import schedule as schedule_mod
 from . import config, db, kometa_import, plex_auth, poster_service, posters, rules, seasons, starter_packs
 from .backend import Backend
 from .demo_backend import DemoBackend
@@ -275,7 +276,8 @@ def get_settings():
             "mdblist_key": mask(db.get_setting("mdblist_key", "")),
             "watch_region": db.get_setting("watch_region") or "US",
             "default_poster": rules.default_poster(),
-            "default_poster_set": bool(db.get_setting("default_poster"))}
+            "default_poster_set": bool(db.get_setting("default_poster")),
+            "schedule": schedule_mod.describe()}
 
 
 @app.post("/api/settings")
@@ -288,6 +290,8 @@ def save_settings(body: dict = Body(...)):
             db.set_setting(k, v or None)
     if body.get("watch_region"):
         db.set_setting("watch_region", str(body["watch_region"]).upper()[:2])
+    if isinstance(body.get("schedule"), dict):
+        schedule_mod.save(body["schedule"])
     if isinstance(body.get("default_poster"), dict):
         import json
         db.set_setting("default_poster", json.dumps(rules.clean_default_poster(body["default_poster"])))
@@ -1181,7 +1185,7 @@ def startup():
         threading.Thread(target=warm, daemon=True).start()
     if _scheduler is None and not getattr(app.state, "no_scheduler", False):
         _scheduler = BackgroundScheduler(daemon=True)
-        _scheduler.add_job(scheduled_tick, "interval", minutes=15, id="tick", max_instances=1,
+        _scheduler.add_job(scheduled_tick, "interval", minutes=5, id="tick", max_instances=1,
                            coalesce=True)
         _scheduler.start()
         log_files.setup()  # uvicorn's own loggers exist by now
