@@ -25,7 +25,7 @@
 - **Updates when something new arrives.** Radarr and Sonarr can tell Shelfwise about each import, and only the collections that title belongs in are rebuilt.
 - **Logs that survive updates.** Saved in `appdata/shelfwise/logs`, downloadable from Settings with keys and tokens blanked out.
 - **Backup & restore.** Download every collection (and optionally your settings and keys) as one file, or save backups to `appdata/shelfwise/backups`, by hand or automatically every day or week (keeping the last 10, or as many as you like). Restore on the same or a new server; libraries are matched by name.
-- **Keeps itself up to date.** Each collection rebuilds every 6 hours, daily, weekly or only when you click Build.
+- **Keeps itself up to date.** Each collection rebuilds every 6 hours, daily, weekly or only when you click Build, at the time of day you choose.
 - **Unraid-first.** One container, one port, one appdata folder, PUID/PGID 99/100 by default.
 
 ![Collections page](docs/collections-v2.png)
@@ -65,7 +65,7 @@ Shelfwise is in **Community Applications**:
 | Tag | What you get |
 | --- | --- |
 | `latest` | The newest release. This is what Community Applications installs. |
-| `0.3.0`, `0.3` | A fixed release, if you never want surprise updates. |
+| `0.3.1`, `0.3` | A fixed release, if you never want surprise updates. |
 | `dev` | Every change as it lands, before it's released. Might be broken. |
 
 Images are at `ghcr.io/chdrummer/shelfwise` for amd64 and arm64. What changed in each release is in the [changelog](CHANGELOG.md) and on the [releases page](https://github.com/chdrummer/shelfwise/releases).

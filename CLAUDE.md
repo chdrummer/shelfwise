@@ -68,10 +68,11 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 
   The owner then publishes at github.com/chdrummer/shelfwise/releases/new: tag `vX.Y.Z` ("Create new tag on publish"), title "Shelfwise X.Y.Z". Afterwards, Claude checks the tag build with `gh`.
 - **Every change** gets a line under the newest "(unreleased)" heading in `CHANGELOG.md`. A hidden `<!-- app: link=… label=… icon=… text=… -->` note makes it a card in the What's new window. Icons are listed in `NEWS_ICONS` in `app.js`.
-- **Released so far:** 0.1.0, 0.2.0, 0.3.0. 0.3.1 is unreleased on `main`.
+- **Released so far:** 0.1.0, 0.2.0, 0.3.0, 0.3.1 (2026-12-26).
 
 ## Owner's decisions
 
+- **Build time:** the owner's own server builds at midnight. The app's default stays 4:00 AM.
 - **Overlays:** not wanted.
 - **MediUX:** for franchise collections only. MediUX categories for other collections were tried and dropped.
 - **JustWatch:** no direct integration (no public API). Streaming collections use TMDB's watch-provider data, with JustWatch credited.

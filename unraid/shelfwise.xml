@@ -13,6 +13,14 @@
   <WebUI>http://[IP]:[PORT:8765]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/chdrummer/shelfwise/main/unraid/shelfwise.xml</TemplateURL>
   <Changes>
+### 0.3.1 (2026-12-26)
+- Pick the time of day builds run, and failed builds are tried again
+- Build progress on each card, a default poster, Settings in sections, and logs you can download
+- Backups now include newer settings, franchises and your arranged order (save a new one after updating)
+- Fixed: a list that failed or came back empty had its titles removed
+- Fixed: an API key could show in a build result after an error
+- Fixed: long Trakt, MDBList and TMDB keyword lists were cut short
+- Fixed: custom order on collections over 300 titles, and year and rating filters that left out the edges
 ### 0.3.0 (2026-12-25)
 - New starter packs: Top rated by year, by decade and by genre, and Popular by genre (IMDb, no key needed)
 - Fixed: new collections now go to the top of an arranged library instead of A–Z below it

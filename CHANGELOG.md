@@ -2,46 +2,33 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
 
-## 0.3.1 (unreleased)
-
-- **Logs you can keep and send.** Shelfwise now also saves its log in `appdata/shelfwise/logs` (about 5 MB at most), so it survives updates. Settings has a Download logs button. Keys, tokens and the webhook URL's secret are blanked out, in the file and in Unraid's log, so a log can go straight into a bug report.
-  <!-- app: link=#/settings/activity label="Find it in Settings" icon=backup title="Logs you can download" text="The log is now saved in appdata and survives updates. Download it from Settings, with keys and tokens blanked out." -->
-- **Settings in sections.** Plex & libraries, List services, Radarr & Sonarr, Backup & import, and Activity & logs, with a sidebar on computers and tabs on phones. Links elsewhere in the app open the right section.
-  <!-- app: link=#/settings label="Open Settings" icon=list text="Settings is split into five sections, with a sidebar on computers and tabs on phones." -->
-
-- **Default poster.** Settings has a new Posters section where you pick the look new collections start with: ones you make, starter packs and Kometa imports. "Use it on every collection" gives your existing collections the same look. Automatic franchises keep their own poster setting.
-  <!-- app: link=#/settings/posters label="Set a default poster" icon=poster text="Pick the poster look new collections start with, in Settings > Posters." -->
+## 0.3.1 (2026-12-26)
 
 - **Pick when builds run.** Settings has a new Schedule section. Daily builds run at the time you choose (4:00 AM unless you change it), weekly ones on the day you pick, and "every 6 hours" lines up with that time. If the server was off, it catches up once when it's back. It uses the container's `TZ` time zone, and shows the container's clock so you can check it. Before, "every day" meant 24 hours after the last build, so the time drifted.
   <!-- app: link=#/settings/schedule label="Set a build time" icon=refresh text="Choose the time of day your collections build, in Settings > Schedule." -->
-
-- Fixed: a collection set to Random order kept the same shuffle all day, so building it again changed nothing. Random collections now get a new shuffle every time they build (and a new set of titles, if they have a maximum). Other orders are unchanged.
-
-- Fixed: collections over 300 titles kept Plex's own order (oldest first) instead of the order you chose. Shelfwise now orders collections of any size, and only moves the titles that are out of place, so later builds are quick.
-
-- Fixed: MDBList lists stopped at 1,000 titles (2,000 without an API key). Shelfwise now reads every page of a list, up to 20,000 titles.
-
-- **Build progress on the card.** While a collection builds, its card shows a percentage inside the spinner and what it's doing (reading lists, adding titles, putting them in order, making the poster). Scheduled and Radarr/Sonarr builds show it too.
-
-- **A title Plex won't remove no longer fails the build.** If Plex refuses to take a title out of a collection (usually a movie that was replaced or is in Plex's trash), Shelfwise tries once more, skips it, finishes the rest and names it in the build result.
-
-- Fixed: when a list failed or came back empty, its titles were removed from the collection. Now nothing is removed until the list can be read again. The other lists still add new titles, unless the collection has a maximum, in which case it's left as it was.
-
-- Fixed: an error from TMDB or MDBList could put your API key in the build result and in the log file. Keys are now left out, and any saved earlier are blanked out when Shelfwise starts.
-
-- Fixed: with the Radarr/Sonarr webhook on, each import could send another batch of missing titles, going past "At most, per build". Rebuilds started by an import no longer send any.
-
-- Fixed: library filters for years and minimum rating left out the edges (1980 to 1989 gave 1981 to 1988, and a minimum of 7.5 skipped titles rated exactly 7.5). Those collections may gain titles on their next build.
-
-- Fixed: a finishing build could pull you back to the Collections page and lose edits you hadn't saved.
-
 - **Failed builds are tried again.** If a scheduled build fails, or one of its lists can't be read, Shelfwise tries again after 15 minutes, 1 hour and 3 hours instead of waiting for the next day. If Plex itself isn't answering, scheduled builds wait until it does.
-
-- Fixed: Trakt lists, watchlists and charts stopped at 100 titles. Shelfwise now reads all of a list, up to 20,000 titles, and list links and My lists have a “How many” box if you want fewer.
-
-- Fixed: TMDB keyword collections only checked the 50 most popular titles, with no setting shown. They now check 500, and you can choose up to 2,000. Existing ones are raised to 500 once. TMDB charts can also go up to 2,000 (they stopped at 400).
-
-- Fixed: backups left out newer settings. They now include the default poster, build times, streaming country, automatic backup settings and automatic franchises (with the ones you removed). Backups with keys also keep the Radarr/Sonarr webhook address. Restoring keeps the order you arranged your collections in. Save a new backup after updating, as older ones don't have these settings.
+  <!-- app: icon=refresh text="A scheduled build that fails is tried again after 15 minutes, 1 hour and 3 hours." -->
+- **Build progress on the card.** While a collection builds, its card shows a percentage inside the spinner and what it's doing (reading lists, adding titles, putting them in order, making the poster). Scheduled and Radarr/Sonarr builds show it too.
+  <!-- app: link=#/ label="See your collections" icon=spark text="Each card shows how far along its build is, and what it's doing." -->
+- **Default poster.** Settings has a new Posters section where you pick the look new collections start with: ones you make, starter packs and Kometa imports. "Use it on every collection" gives your existing collections the same look. Automatic franchises keep their own poster setting.
+  <!-- app: link=#/settings/posters label="Set a default poster" icon=poster text="Pick the poster look new collections start with, in Settings > Posters." -->
+- **Settings in sections.** Plex & libraries, Posters, Schedule, List services, Radarr & Sonarr, Backup & import, and Activity & logs, with a sidebar on computers and tabs on phones. Links elsewhere in the app open the right section.
+  <!-- app: link=#/settings label="Open Settings" icon=list text="Settings is split into sections, with a sidebar on computers and tabs on phones." -->
+- **Logs you can keep and send.** Shelfwise now also saves its log in `appdata/shelfwise/logs` (about 5 MB at most), so it survives updates. Settings has a Download logs button. Keys, tokens and the webhook URL's secret are blanked out, so a log can go straight into a bug report.
+  <!-- app: link=#/settings/activity label="Find it in Settings" icon=backup title="Logs you can download" text="The log is now saved in appdata and survives updates. Download it from Settings, with keys and tokens blanked out." -->
+- **Backups include more.** They now include the default poster, build times, streaming country, automatic backup settings and automatic franchises (with the ones you removed). Backups with keys also keep the Radarr/Sonarr webhook address. Restoring keeps the order you arranged. Save a new backup after updating, as older ones don't have these settings.
+  <!-- app: link=#/settings/backup label="Save a new backup" icon=backup text="Newer settings and your arranged order are now included. Save a new backup, as older ones don't have them." -->
+- Fixed: a list that failed or came back empty had its titles removed from the collection. Nothing is removed now until the list can be read again.
+- Fixed: an error from TMDB or MDBList could show your API key in the build result. Keys saved that way are blanked out when Shelfwise starts.
+- Fixed: Trakt lists, watchlists and charts stopped at 100 titles. Shelfwise now reads up to 20,000.
+- Fixed: MDBList lists stopped at 1,000 titles (2,000 without a key). Shelfwise now reads up to 20,000.
+- Fixed: TMDB keyword collections only checked the 50 most popular titles. They now check 500, and you can choose up to 2,000 for keywords and charts.
+- Fixed: collections over 300 titles kept Plex's own order instead of the one you chose.
+- Fixed: Random order kept the same shuffle all day. It now shuffles on every build.
+- Fixed: year and minimum rating filters left out the edges (1980 to 1989 gave 1981 to 1988). Those collections may gain titles.
+- Fixed: with the Radarr/Sonarr webhook on, each import could send more missing titles than "At most, per build" allows.
+- Fixed: a title Plex refuses to remove no longer fails the whole build. It's skipped and named in the result.
+- Fixed: a finishing build could pull you back to the Collections page and lose edits you hadn't saved.
 
 ## 0.3.0 (2026-12-25)
 
