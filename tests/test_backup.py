@@ -37,7 +37,7 @@ def test_backup_round_trip(client):
     assert res["added"] == 2 and "API keys" in res["settings"]
     cols = client.get("/api/collections").json()
     assert all(c["rule"]["draft"] for c in cols)
-    assert not any(c["rule"].get("sort_title") for c in cols)
+    assert [c["rule"].get("sort_title") for c in cols] == ["", "!001"]  # sort titles come back too
     assert (poster_service.upload_dir() / f"{pid}.jpg").exists()
     assert db.get_setting("tmdb_key") == "secret-tmdb"
     assert db.get_setting("radarr")["api_key"] == "rk"
@@ -96,3 +96,75 @@ def test_backups_in_appdata(client, monkeypatch):
 
     assert client.delete(f"/api/backups/{r['name']}").json()["ok"]
     assert all(f["name"] != r["name"] for f in client.get("/api/backups").json()["files"])
+
+
+def test_newer_settings_come_back(client):
+    from app import franchises, schedule, webhooks
+    client.post("/api/settings", json={"watch_region": "ca", "schedule": {"build_time": "05:30", "build_day": 2},
+                                       "default_poster": {"style": "title", "font": "classic"}})
+    client.post("/api/franchises/1/settings", json={"enabled": True, "min_items": 4, "remove_suffix": "Saga"})
+    franchises._exclude("1", "10")
+    client.post("/api/backups/auto", json={"schedule": "weekly", "keep": 3})
+    tok = webhooks.token()
+    plain, full = client.get("/api/backup").json(), client.get("/api/backup?keys=true").json()
+    assert "webhook_token" not in plain["settings"] and tok not in str(plain)
+
+    def wipe():
+        for k in ("watch_region", "build_time", "build_day", "default_poster", "franchises", "auto_backup", "webhook_token"):
+            db.set_setting(k, None)
+    wipe()
+    # as if the backup came from a server where this library had another key
+    old = plain["libraries"].pop("1")
+    plain["libraries"]["55"] = old
+    plain["settings"]["franchises"][0]["library"] = "55"
+    res = client.post("/api/restore", json={"data": plain}).json()
+    assert {"default poster", "build times", "streaming country", "automatic franchises", "automatic backups"} <= set(res["settings"])
+    st = client.get("/api/settings").json()
+    assert st["watch_region"] == "CA" and st["default_poster"] == {"style": "title", "color": "auto", "font": "classic"}
+    assert schedule.settings() == {"build_time": "05:30", "build_day": 2}
+    f = franchises.settings("1")
+    assert f["enabled"] and f["min_items"] == 4 and f["remove_suffix"] == "Saga" and f["exclude"] == ["10"]
+    from app import main
+    assert franchises.due(main.backend()) == []  # doesn't start making collections straight away
+    auto = client.get("/api/backups").json()["auto"]
+    assert auto["schedule"] == "weekly" and auto["keep"] == 3
+
+    # the webhook address comes back with keys, unless one is already in use here
+    wipe()
+    client.post("/api/restore", json={"data": full})
+    assert webhooks.token() == tok
+    new = webhooks.new_token()
+    client.post(f"/api/webhook/{new}", json={"eventType": "Test", "movie": {}})
+    client.post("/api/restore", json={"data": full})
+    assert webhooks.token() == new
+
+    # settings left out when asked, and removed franchises are added to, not replaced, in a merge
+    wipe()
+    client.post("/api/restore", json={"data": full, "settings": False})
+    assert client.get("/api/settings").json()["watch_region"] == "US"
+    franchises._exclude("1", "20")
+    client.post("/api/restore", json={"data": full})
+    assert franchises.settings("1")["exclude"] == ["20", "10"]
+
+
+def test_arranged_order_comes_back(client):
+    ids = [client.post("/api/collections", json={"rule": _rule(n)}).json()["id"] for n in ("A", "B", "C")]
+    client.post("/api/libraries/1/order", json={"ids": [ids[2], ids[0], ids[1]]})
+    bk = client.get("/api/backup").json()
+    order = lambda: [c["rule"]["name"] for c in sorted(client.get("/api/collections").json(), key=lambda c: c["rule"]["sort_title"])]
+    client.post("/api/restore", json={"data": bk, "mode": "replace"})
+    assert order() == ["C", "A", "B"]
+    # adding to an arranged library: after what's there, in the same order
+    for c in client.get("/api/collections").json():
+        client.delete(f"/api/collections/{c['id']}")
+    x = [client.post("/api/collections", json={"rule": _rule(n)}).json()["id"] for n in ("X", "Y")]
+    client.post("/api/libraries/1/order", json={"ids": x})
+    client.post("/api/restore", json={"data": bk})
+    assert order() == ["X", "Y", "C", "A", "B"]
+
+
+def test_older_backup_without_the_new_settings(client):
+    client.post("/api/settings", json={"watch_region": "GB"})
+    bk = {"kind": "shelfwise-backup", "version": 1, "libraries": {}, "collections": [], "settings": {"hidden_libraries": []}}
+    res = client.post("/api/restore", json={"data": bk}).json()
+    assert res["settings"] == [] and client.get("/api/settings").json()["watch_region"] == "GB"

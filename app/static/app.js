@@ -1914,6 +1914,7 @@ async function hookSettings(box) {
 }
 
 async function restoreFlow(data, run) {
+  S.collections = await api("GET", "/api/collections");  // empty until the Collections page has been open
   const n = (data.collections || []).length, mine = S.collections.length;
   const when = data.exported_at ? new Date(data.exported_at).toLocaleString() : "an unknown date";
   const ok = await confirmBox(`Restore ${n} collection${n === 1 ? "" : "s"}?`,
@@ -1924,9 +1925,12 @@ async function restoreFlow(data, run) {
   try {
     const r = await run(ok.checks.replace ? "replace" : "merge", !!ok.checks.settings);
     await refreshStatus();
+    S.defPoster = null;  // read again: the restore may have changed it
+    S.collections = await api("GET", "/api/collections");
+    if (location.hash.startsWith("#/settings")) await viewSettings("backup");  // show the restored settings
     const skipped = r.skipped.length ? `<p class="small muted">Skipped ${r.skipped.length}:</p><ul class="small muted">${r.skipped.slice(0, 12).map((x) => `<li>${esc(x.name)}: ${esc(x.reason)}</li>`).join("")}${r.skipped.length > 12 ? `<li>…and ${r.skipped.length - 12} more</li>` : ""}</ul>` : "";
     modal(`<h2>Restored ${r.added} collection${r.added === 1 ? "" : "s"}</h2>
-      <p class="muted">They're drafts: open Collections and use <b>Build drafts</b> when you're ready.${r.settings.length ? ` Also restored: ${esc(r.settings.join(", "))}.` : ""}</p>${skipped}
+      <p class="muted">They're drafts, in the order you'd arranged them: open Collections and use <b>Build drafts</b> when you're ready.${r.settings.length ? ` Also restored: ${esc(r.settings.join(", "))}.` : ""}</p>${skipped}
       <div class="row end" style="margin-top:16px"><button type="button" onclick="closeModal()">Stay here</button><a class="btn primary" href="#/" onclick="closeModal()">Go to collections</a></div>`);
   } catch (err) { toast(err.message, true); }
 }
@@ -2130,7 +2134,7 @@ async function viewSettings(want) {
     <p class="small muted"><button type="button" class="linkish" id="news-open">What's new</button> · ${esc(APP())} ${/^\d+\.\d+\.\d+$/.test(st.version || "") ? `<a href="https://github.com/chdrummer/shelfwise/releases/tag/v${esc(st.version)}" target="_blank" rel="noopener">v${esc(st.version)}</a>` : esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>
 </section><section class="settings-sec" data-sec="backup">
     <div class="card stack"><h3>Backup &amp; restore</h3>
-      <p class="small muted" style="margin:0">Save all your collections (and settings) to one file. Restore it here or on a new server: libraries are matched by name.</p>
+      <p class="small muted" style="margin:0">Save all your collections, their order and your settings to one file. Restore it here or on a new server: libraries are matched by name.</p>
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
         <button type="button" id="bk-download" class="primary">Download backup</button>
         <label class="btn">Restore from file…<input type="file" id="bk-file" accept=".json,application/json" hidden></label>

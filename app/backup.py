@@ -11,12 +11,15 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
-from . import config, db, poster_service, rules
+from . import config, db, franchises, poster_service, rules, schedule
 from .backend import Backend
 
 KIND = "shelfwise-backup"
 VERSION = 1
 SECRET_SETTINGS = ("tmdb_key", "trakt_client_id", "trakt_client_secret", "mdblist_key", "trakt_auth")
+# Plain settings copied as they are: key -> what the "Also restored" note calls it.
+PLAIN_SETTINGS = {"default_poster": "default poster", "build_time": "build times", "build_day": "build times",
+                  "watch_region": "streaming country"}
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 
@@ -55,7 +58,20 @@ def export(backend: Optional[Backend], include_secrets: bool = False) -> dict:
             if not include_secrets:
                 cur.pop("api_key", None)
             settings[svc] = cur
+    for k in PLAIN_SETTINGS:
+        v = db.get_setting(k)
+        if v is not None:
+            settings[k] = v
+    auto = auto_settings()
+    settings["auto_backup"] = {k: auto[k] for k in AUTO_DEFAULTS}
+    # Automatic franchises, per library (with the ones you removed, so they stay gone)
+    settings["franchises"] = [
+        {"library": key, "library_name": libs.get(key, {}).get("name"), "library_type": libs.get(key, {}).get("type"),
+         "settings": {k: v for k, v in s.items() if k in franchises.DEFAULTS}}
+        for key, s in (db.get_setting("franchises") or {}).items()]
     if include_secrets:
+        if db.get_setting("webhook_token"):
+            settings["webhook_token"] = db.get_setting("webhook_token")
         for k in SECRET_SETTINGS:
             v = db.get_setting(k)
             if v:
@@ -86,6 +102,51 @@ def _map_library(entry: dict, old_libs: dict, libs: dict) -> Optional[str]:
     return None
 
 
+def _keep_order(restored: list[dict]) -> None:
+    """Put restored collections in their arranged order.
+
+    In a library that's already arranged they go after the ones there, so nothing in Plex has to move."""
+    by_lib: dict = {}
+    for row in restored:
+        if rules._ARRANGED.match(row["rule"].get("sort_title") or ""):
+            by_lib.setdefault(row["rule"]["library"], []).append(row)
+    ids = {row["id"] for row in restored}
+    for lib, rows in by_lib.items():
+        used = [int(c["rule"]["sort_title"][1:4]) for c in db.list_collections()
+                if c["id"] not in ids and str(c["rule"]["library"]) == str(lib)
+                and rules._ARRANGED.match(c["rule"].get("sort_title") or "")]
+        if not used:
+            continue  # nothing arranged here: their own numbers still fit
+        rows.sort(key=lambda r: r["rule"]["sort_title"].lower())
+        for pos, row in enumerate(rows, start=max(used) + 1):
+            rule = dict(row["rule"], sort_title=rules.position_sort_title(pos, row["rule"]["name"]), position=pos)
+            db.update_collection(row["id"], rule)
+
+
+def _restore_franchises(entries: list, old_libs: dict, libs: dict, replace: bool) -> bool:
+    done = False
+    for e in entries:
+        if not isinstance(e, dict) or not isinstance(e.get("settings"), dict):
+            continue
+        lib = _map_library({**e, "rule": {"library": e.get("library")}}, old_libs, libs)
+        if not lib:
+            continue
+        s = e["settings"]
+        try:
+            franchises.save_settings(lib, s)
+        except (TypeError, ValueError):
+            continue
+        all_ = db.get_setting("franchises") or {}
+        cur = all_[str(lib)]
+        gone = [str(x) for x in s.get("exclude") or [] if str(x).isdigit()]
+        cur["exclude"] = list(dict.fromkeys(([] if replace else cur["exclude"]) + gone))
+        # Next automatic check in a week, not right away: a restore shouldn't start building in Plex.
+        cur["last_scan"] = time.time()
+        db.set_setting("franchises", all_)
+        done = True
+    return done
+
+
 def restore(data: dict, backend: Optional[Backend], mode: str = "merge", with_settings: bool = True) -> dict:
     if not isinstance(data, dict) or data.get("kind") != KIND:
         raise BackupError("That isn't a Shelfwise backup file.")
@@ -108,7 +169,7 @@ def restore(data: dict, backend: Optional[Backend], mode: str = "merge", with_se
             poster_service.forget(row["id"])
 
     have = {(c["rule"]["library"], c["rule"]["name"].lower()) for c in db.list_collections()}
-    added, skipped = [], []
+    added, skipped, rows = [], [], []
     for entry in data.get("collections") or []:
         if not isinstance(entry, dict) or not isinstance(entry.get("rule"), dict):
             continue
@@ -119,7 +180,6 @@ def restore(data: dict, backend: Optional[Backend], mode: str = "merge", with_se
             skipped.append({"name": name, "reason": f"no library called “{lib_name}” on this server"})
             continue
         rule = dict(entry["rule"], library=lib)
-        rule.pop("sort_title", None)  # set again by Arrange order
         try:
             rule = rules.normalize(rule)
         except rules.RuleError as e:
@@ -130,9 +190,11 @@ def restore(data: dict, backend: Optional[Backend], mode: str = "merge", with_se
             continue
         # Restored collections arrive as drafts: preview, then "Build drafts".
         rule["draft"] = True
-        db.add_collection(rule)
+        rows.append(db.add_collection(rule))
         have.add((lib, rule["name"].lower()))
         added.append(rule["name"])
+
+    _keep_order(rows)
 
     applied = []
     if with_settings:
@@ -152,6 +214,28 @@ def restore(data: dict, backend: Optional[Backend], mode: str = "merge", with_se
                 cur.update(new)
                 db.set_setting(svc, cur)
                 applied.append(svc.title())
+        if isinstance(st.get("default_poster"), str):
+            try:
+                db.set_setting("default_poster", json.dumps(rules.clean_default_poster(json.loads(st["default_poster"]))))
+                applied.append(PLAIN_SETTINGS["default_poster"])
+            except ValueError:
+                pass
+        times = {k: st[k] for k in ("build_time", "build_day") if st.get(k) is not None}
+        if times:
+            schedule.save(times)
+            applied.append(PLAIN_SETTINGS["build_time"])
+        if re.fullmatch(r"[A-Za-z]{2}", str(st.get("watch_region") or "")):
+            db.set_setting("watch_region", st["watch_region"].upper())
+            applied.append(PLAIN_SETTINGS["watch_region"])
+        if isinstance(st.get("franchises"), list) and _restore_franchises(st["franchises"], old_libs, libs, mode == "replace"):
+            applied.append("automatic franchises")
+        if isinstance(st.get("auto_backup"), dict):
+            set_auto(st["auto_backup"])
+            applied.append("automatic backups")
+        # The webhook address, so Radarr and Sonarr keep working. One already in use here stays.
+        if isinstance(st.get("webhook_token"), str) and len(st["webhook_token"]) >= 16 and not db.get_setting("webhook_log"):
+            db.set_setting("webhook_token", st["webhook_token"])
+            applied.append("webhook address")
         keys = [k for k in SECRET_SETTINGS if st.get(k)]
         for k in keys:
             db.set_setting(k, st[k])

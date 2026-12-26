@@ -41,6 +41,8 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 
 - Fixed: TMDB keyword collections only checked the 50 most popular titles, with no setting shown. They now check 500, and you can choose up to 2,000. Existing ones are raised to 500 once. TMDB charts can also go up to 2,000 (they stopped at 400).
 
+- Fixed: backups left out newer settings. They now include the default poster, build times, streaming country, automatic backup settings and automatic franchises (with the ones you removed). Backups with keys also keep the Radarr/Sonarr webhook address. Restoring keeps the order you arranged your collections in. Save a new backup after updating, as older ones don't have these settings.
+
 ## 0.3.0 (2026-12-25)
 
 - **Top rated by year, decade and genre, and popular by genre.** Four new starter packs, built on IMDb searches (no key needed):
