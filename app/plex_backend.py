@@ -390,25 +390,34 @@ class PlexBackend(Backend):
         return f"item {key}"
 
     def _set_order(self, col, want: list[str]):
-        """Put the collection in the order Shelfwise chose (custom sort)."""
-        if len(want) > 300:
-            return  # one request per item: skip for very large collections
+        """Put the collection in the order Shelfwise chose (custom sort).
+
+        Only titles that are out of place are moved, one request each, so even big
+        collections usually need few moves after the first build."""
         try:
-            if col.collectionSort != 2:
+            if getattr(col, "collectionSort", None) != 2:
                 col.sortUpdate("custom")
-            current = [str(i.ratingKey) for i in col.items()]
-            if current[: len(want)] == want:
+            current = self.collection_keys_for(col)
+            moves = plan_moves(current, want)
+            if not moves:
                 return
-            by_key = {str(i.ratingKey): i for i in col.items()}
-            prev = None
-            for k in want:
-                obj = by_key.get(k)
-                if obj is None:
-                    continue
-                col.moveItem(obj, after=prev)
-                prev = obj
+            log.info("Reordering '%s': moving %d of %d titles", col.title, len(moves), len(want))
+            for key, after in moves:
+                params = {"after": after} if after else {}
+                r = self.session.put(f"{self.url}/library/collections/{col.ratingKey}/items/{key}/move",
+                                     params=params, headers={"X-Plex-Token": self.token}, timeout=30)
+                r.raise_for_status()
         except Exception as e:
-            log.warning("Could not reorder collection: %s", e)
+            log.warning("Could not reorder collection '%s': %s", getattr(col, "title", "?"), e)
+
+    def collection_keys_for(self, col) -> list[str]:
+        try:
+            r = self.session.get(f"{self.url}/library/collections/{col.ratingKey}/children",
+                                 headers={"X-Plex-Token": self.token, "Accept": "application/json"}, timeout=60)
+            r.raise_for_status()
+            return [str(m.get("ratingKey")) for m in r.json().get("MediaContainer", {}).get("Metadata") or []]
+        except Exception:
+            return [str(i.ratingKey) for i in col.items()]
 
     def set_sort_title(self, lib_key: str, title: str, sort_title: str) -> bool:
         col = self._collection(lib_key, title)
@@ -468,3 +477,34 @@ class PlexBackend(Backend):
             out.append({"title": c.title, "count": c.childCount, "smart": bool(c.smart),
                         "managed": config.MANAGED_LABEL in labels})
         return out
+
+
+def plan_moves(current: list[str], want: list[str]) -> list[tuple[str, "str | None"]]:
+    """The fewest moves that put `current` in `want` order: (key, after_key or None for first).
+
+    Titles already in the right relative order (the longest run of them) stay put."""
+    pos = {k: i for i, k in enumerate(want)}
+    seq = [k for k in current if k in pos]
+    # longest increasing subsequence of target positions, by patience sorting
+    tails, tails_idx, prev = [], [], [None] * len(seq)
+    import bisect
+    for i, k in enumerate(seq):
+        p = pos[k]
+        j = bisect.bisect_left(tails, p)
+        if j == len(tails):
+            tails.append(p); tails_idx.append(i)
+        else:
+            tails[j] = p; tails_idx[j] = i
+        prev[i] = tails_idx[j - 1] if j else None
+    keep = set()
+    i = tails_idx[-1] if tails_idx else None
+    while i is not None:
+        keep.add(seq[i]); i = prev[i]
+    present = set(seq)
+    moves = []
+    for n, k in enumerate(want):
+        if k in present and k not in keep:
+            after = next((want[m] for m in range(n - 1, -1, -1) if want[m] in present), None)
+            moves.append((k, after))
+    return moves
+
