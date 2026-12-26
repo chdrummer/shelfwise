@@ -190,7 +190,7 @@ async function route() {
     if (path === "/arrange") return viewArrange();
     if (path === "/franchises") return viewFranchises();
     if (path === "/import") return viewImport();
-    if (path === "/settings") return viewSettings();
+    if (path === "/settings" || path.startsWith("/settings/")) return viewSettings(path.split("/")[2]);
     app.innerHTML = `<div class="empty-state"><h2>Page not found</h2><a href="#/">Go home</a></div>`;
   } catch (e) {
     app.innerHTML = `<div class="card"><h2>Something went wrong</h2><p class="muted">${esc(e.message)}</p>
@@ -988,7 +988,7 @@ function arrEditor(box, rule) {
   const svc = libService(rule.library), name = ARR_NAME[svc];
   rule.arr = rule.arr || { add_missing: false, max: 10 };
   if (!arrReady(svc)) {
-    box.innerHTML = `<p class="small muted" style="margin:0">Connect ${name} in <a href="#/settings">Settings</a> to send titles your library is missing.</p>`;
+    box.innerHTML = `<p class="small muted" style="margin:0">Connect ${name} in <a href="#/settings/arr">Settings</a> to send titles your library is missing.</p>`;
     return;
   }
   box.innerHTML = `
@@ -1039,8 +1039,8 @@ function traktSource(body, s, rule, changed, rerender) {
   const signedIn = !!S.status.trakt_user || S.status.demo;
   const mode = s.personal || (s.list_slug !== undefined ? "mine" : s.url !== undefined ? "url" : "chart");
   const tab = (k, label) => `<button type="button" class="pill ${mode === k ? "on" : ""}" data-mode="${k}">${label}</button>`;
-  const needKey = S.status.has_trakt || S.status.demo ? "" : '<p class="small danger">Add a Trakt Client ID in <a href="#/settings">Settings</a> first.</p>';
-  const needSignIn = '<p class="small muted">This one needs you to <a href="#/settings">sign in to Trakt</a> in Settings.</p>';
+  const needKey = S.status.has_trakt || S.status.demo ? "" : '<p class="small danger">Add a Trakt Client ID in <a href="#/settings/lists">Settings</a> first.</p>';
+  const needSignIn = '<p class="small muted">This one needs you to <a href="#/settings/lists">sign in to Trakt</a> in Settings.</p>';
   const f = s.filters || {};
   let pane = "";
   if (mode === "chart") {
@@ -1171,7 +1171,7 @@ function mdbSource(body, s, rule, onPick) {
     q.focus();
   } else if (s._mode !== "chosen" || !s.url) {
     pane.innerHTML = `<label class="field"><span>MDBList list link</span><input type="url" data-link value="${esc(s.url || "")}" placeholder="https://mdblist.com/lists/user/list-name"></label>
-      ${hasKey ? "" : '<p class="small muted" style="margin:6px 0 0">Add an MDBList key in <a href="#/settings">Settings</a> to pick from your own lists or search.</p>'}`;
+      ${hasKey ? "" : '<p class="small muted" style="margin:6px 0 0">Add an MDBList key in <a href="#/settings/lists">Settings</a> to pick from your own lists or search.</p>'}`;
     $("[data-link]", pane).addEventListener("change", (e) => {
       s.url = e.target.value.trim(); delete s.list_id;
       const m = /mdblist\.com\/lists\/[^/]+\/([^/?#]+)/.exec(s.url);
@@ -1303,13 +1303,13 @@ async function viewEditor(id, params) {
       } else if (s.type === "tmdb" && s.list === "discover") {
         body.innerHTML = `<label class="field"><span>Which list</span><select data-f="list">${Object.entries(m.tmdb_lists).map(([k, v]) => `<option value="${k}" ${s.list === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>`;
         body.appendChild(discoverForm(s, changed, (S.libs.find((l) => l.key === rule.library) || {}).type));
-        if (!(S.status.has_tmdb || S.status.demo)) body.insertAdjacentHTML("beforeend", '<p class="small danger">Add a TMDB key in <a href="#/settings">Settings</a> first.</p>');
+        if (!(S.status.has_tmdb || S.status.demo)) body.insertAdjacentHTML("beforeend", '<p class="small danger">Add a TMDB key in <a href="#/settings/lists">Settings</a> first.</p>');
       } else if (s.type === "tmdb") {
         const needsId = ["list", "collection", "keyword"].includes(s.list);
         body.innerHTML = `<div class="grid2"><label class="field"><span>Which list</span><select data-f="list">${Object.entries(m.tmdb_lists).map(([k, v]) => `<option value="${k}" ${s.list === k ? "selected" : ""}>${esc(v)}</option>`).join("")}</select></label>
           ${needsId ? `<label class="field"><span>Link or ID</span><input type="text" data-f="id" value="${esc(s.id || "")}" placeholder="https://www.themoviedb.org/collection/10"></label>`
           : `<label class="field"><span>How many to check</span><input type="number" data-f="limit" value="${s.limit || 50}"></label>`}</div>
-          ${S.status.has_tmdb || S.status.demo ? "" : '<p class="small danger">Add a TMDB key in <a href="#/settings">Settings</a> first.</p>'}`;
+          ${S.status.has_tmdb || S.status.demo ? "" : '<p class="small danger">Add a TMDB key in <a href="#/settings/lists">Settings</a> first.</p>'}`;
       } else if (s.type === "trakt") {
         traktSource(body, s, rule, changed, renderSources);
       } else if (s.type === "mdblist") {
@@ -1482,7 +1482,7 @@ async function viewFranchises() {
     <div class="page-head"><div><a href="#/new" class="small">← New collection</a><h1>Automatic franchises</h1>
       <p class="muted" style="margin:0;max-width:720px">${esc(APP())} looks up which TMDB franchise each movie in ${esc(info.library.title)} belongs to, and makes a collection for every franchise you own enough of. ${st.enabled ? "It checks again every week, so new franchises show up by themselves." : ""}</p></div></div>
     ${movieLibs.length > 1 ? `<div class="wall-filters">${movieLibs.map((l) => `<button class="pill ${l.key === libKey ? "on" : ""}" data-lib="${l.key}">${esc(l.title)}</button>`).join("")}</div>` : ""}
-    ${!info.has_tmdb ? '<div class="card"><p class="danger" style="margin:0">This needs a TMDB API key. Add one in <a href="#/settings">Settings → List services</a> (it\'s free).</p></div>' : ""}
+    ${!info.has_tmdb ? '<div class="card"><p class="danger" style="margin:0">This needs a TMDB API key. Add one in <a href="#/settings/lists">Settings → List services</a> (it\'s free).</p></div>' : ""}
     <div class="card stack">
       <h3>Settings</h3>
       <div class="grid3">
@@ -1639,7 +1639,7 @@ async function viewPacks() {
     ${libTabs()}
     ${packs.map((p, pi) => `<div class="card pack" data-pack="${pi}">
       <div class="pack-head"><h3>${esc(p.title)}</h3><span class="muted small">${esc(p.description)}</span><span class="spacer"></span>
-        ${p.needs ? `<span class="badge warn">${esc(p.needs)}</span> <a class="small" href="#/settings">Settings</a>` : `<label class="check small"><input type="checkbox" data-all> Select all</label>`}</div>
+        ${p.needs ? `<span class="badge warn">${esc(p.needs)}</span> <a class="small" href="#/settings/lists">Settings</a>` : `<label class="check small"><input type="checkbox" data-all> Select all</label>`}</div>
       <div class="pack-items">${p.rules.map((r, ri) => {
         const exists = have.has(r.name.toLowerCase());
         return `<div class="pack-item"><label class="check ${exists ? "exists" : ""}"><input type="checkbox" data-r="${ri}" ${exists || p.needs ? "disabled" : ""}> ${esc(r.name)}${exists ? ' <span class="badge">added</span>' : ""}</label>
@@ -1943,11 +1943,25 @@ async function traktSignIn() {
   }
 }
 
-async function viewSettings() {
+const SETTINGS_SECTIONS = [
+  ["plex", "Plex & libraries", '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'],
+  ["lists", "List services", '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>'],
+  ["arr", "Radarr & Sonarr", '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>'],
+  ["backup", "Backup & import", '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/>'],
+  ["activity", "Activity & logs", '<path d="M3 12h4l3-8 4 16 3-8h4"/>'],
+];
+const navIcon = (paths) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+
+async function viewSettings(want) {
+  const sec = SETTINGS_SECTIONS.some(([id]) => id === want) ? want : (store.get("sw-settings", "plex"));
   const [settings, runs] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/runs")]);
   const st = S.status;
   app.innerHTML = `
     <div class="page-head"><h1>Settings</h1></div>
+    <div class="settings-wrap">
+    <nav class="settings-nav" aria-label="Settings sections">${SETTINGS_SECTIONS.map(([id, label, ic]) => `<a href="#/settings/${id}" data-secbtn="${id}" class="${id === sec ? "on" : ""}" ${id === sec ? 'aria-current="page"' : ""}>${navIcon(ic)}<span>${label}</span></a>`).join("")}</nav>
+    <div class="settings-body">
+<section class="settings-sec" data-sec="plex">
     <div class="card stack"><h3>Plex</h3>
       <p>${st.connected ? `Connected to <b>${esc(st.server_name)}</b>${st.demo ? " (demo data)" : ` at <code>${esc(st.server_url)}</code>`}.` : `<span class="danger">${esc(st.error || "Not connected")}</span>`}</p>
       <div class="row"><button id="reconnect">${st.demo ? "Connect a real server" : "Connect a different server"}</button><button class="ghost danger" id="disconnect">Disconnect</button></div>
@@ -1955,6 +1969,7 @@ async function viewSettings() {
     <div class="card stack"><h3>Libraries</h3><p class="small muted" style="margin:0">Pick which Plex libraries ${esc(APP())} shows.</p><div id="lib-picker"></div>
       ${st.connected ? `<div class="row" style="gap:12px;flex-wrap:wrap;align-items:center"><button type="button" id="lib-refresh">Refresh libraries</button>
         <span class="small muted">${esc(APP())} keeps up with Plex on its own. Use this if something you just changed in Plex (like marking a movie unwatched) isn't showing yet.</span></div>` : ""}</div>
+</section><section class="settings-sec" data-sec="lists">
     <div class="card stack"><h3>List services</h3>
       ${keyField("s-tmdb", "tmdb", 'TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a>', settings.tmdb_key, "Not set")}
       <label class="field" style="max-width:360px"><span class="small muted">Your country, for streaming services</span><select id="s-region"><option value="${esc(settings.watch_region || "US")}">${esc(settings.watch_region || "US")}</option></select></label>
@@ -1970,6 +1985,7 @@ async function viewSettings() {
       <p class="small muted" style="margin:0">Test checks the key as typed, so you can try it before saving.</p>
       <div class="row end"><button class="primary" id="s-save">Save</button></div>
     </div>
+</section><section class="settings-sec" data-sec="arr">
     <div class="card stack" id="arr-card"><h3>Radarr &amp; Sonarr</h3>
       <p class="small muted" style="margin:0">Send titles a collection's lists have but your library doesn't. Nothing is sent unless you turn it on for a collection, or press Send in a preview.</p>
       <div class="arr-block" data-svc="radarr"></div>
@@ -1978,6 +1994,7 @@ async function viewSettings() {
     <div class="card stack" id="hook-card"><h3>Update when something new arrives</h3>
       <div id="hook-ui"><span class="spinner small-spin"></span></div>
     </div>
+</section><section class="settings-sec" data-sec="activity">
     <div class="card"><h3>Recent builds</h3>
       ${runs.length ? `<table class="runs">${runs.map((r) => `<tr><td class="muted" style="white-space:nowrap">${ago(r.started)}</td><td>${esc(r.name)}</td>
         <td class="status-line ${r.status}">${esc(r.message)}</td></tr>`).join("")}</table>` : '<p class="muted">Nothing built yet.</p>'}
@@ -1985,6 +2002,8 @@ async function viewSettings() {
     <div class="card row" style="gap:14px;flex-wrap:wrap;align-items:center"><div style="flex:1;min-width:240px"><h3 style="margin:0">Logs</h3>
       <p class="small muted" style="margin:2px 0 0">Kept in <code>appdata/${esc(APP().toLowerCase())}/logs</code> (about 5 MB at most, older lines roll off). Keys and tokens are blanked out, so you can attach it to a bug report as it is.</p></div>
       <a class="btn" href="/api/logs" download>Download logs</a></div>
+    <p class="small muted"><button type="button" class="linkish" id="news-open">What's new</button> · ${esc(APP())} ${/^\d+\.\d+\.\d+$/.test(st.version || "") ? `<a href="https://github.com/chdrummer/shelfwise/releases/tag/v${esc(st.version)}" target="_blank" rel="noopener">v${esc(st.version)}</a>` : esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>
+</section><section class="settings-sec" data-sec="backup">
     <div class="card stack"><h3>Backup &amp; restore</h3>
       <p class="small muted" style="margin:0">Save all your collections (and settings) to one file. Restore it here or on a new server: libraries are matched by name.</p>
       <div class="row" style="gap:10px;flex-wrap:wrap;align-items:center">
@@ -1996,8 +2015,16 @@ async function viewSettings() {
       <div class="bk-folder" id="bk-folder"><span class="spinner small-spin"></span></div>
     </div>
     <div class="card row"><div style="flex:1;min-width:200px"><h3 style="margin:0">Import from Kometa</h3><p class="small muted" style="margin:2px 0 0">Bring over collections from your Kometa or Plex Meta Manager files.</p></div><a class="btn" href="#/import">Open import</a></div>
-    <p class="small muted"><button type="button" class="linkish" id="news-open">What's new</button> · ${esc(APP())} ${/^\d+\.\d+\.\d+$/.test(st.version || "") ? `<a href="https://github.com/chdrummer/shelfwise/releases/tag/v${esc(st.version)}" target="_blank" rel="noopener">v${esc(st.version)}</a>` : esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>`;
+
+    </section></div></div>`;
   wireKeyTests(app);
+  const showSec = (id) => {
+    $$(".settings-sec", app).forEach((el) => (el.hidden = el.dataset.sec !== id));
+    $$("[data-secbtn]", app).forEach((el) => { el.classList.toggle("on", el.dataset.secbtn === id); if (el.dataset.secbtn === id) el.setAttribute("aria-current", "page"); else el.removeAttribute("aria-current"); });
+    store.set("sw-settings", id);
+  };
+  $$("[data-secbtn]", app).forEach((el) => (el.onclick = (e) => { e.preventDefault(); history.replaceState(null, "", `#/settings/${el.dataset.secbtn}`); showSec(el.dataset.secbtn); window.scrollTo(0, 0); }));
+  showSec(sec);
   arrSettings();
   hookSettings($("#hook-ui"));
   if (st.connected) libraryPicker($("#lib-picker"));

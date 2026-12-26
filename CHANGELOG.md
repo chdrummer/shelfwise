@@ -5,7 +5,9 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 ## 0.3.1 (unreleased)
 
 - **Logs you can keep and send.** Shelfwise now also saves its log in `appdata/shelfwise/logs` (about 5 MB at most), so it survives updates. Settings has a Download logs button. Keys, tokens and the webhook URL's secret are blanked out, in the file and in Unraid's log, so a log can go straight into a bug report.
-  <!-- app: link=#/settings label="Find it in Settings" icon=backup title="Logs you can download" text="The log is now saved in appdata and survives updates. Download it from Settings, with keys and tokens blanked out." -->
+  <!-- app: link=#/settings/activity label="Find it in Settings" icon=backup title="Logs you can download" text="The log is now saved in appdata and survives updates. Download it from Settings, with keys and tokens blanked out." -->
+- **Settings in sections.** Plex & libraries, List services, Radarr & Sonarr, Backup & import, and Activity & logs, with a sidebar on computers and tabs on phones. Links elsewhere in the app open the right section.
+  <!-- app: link=#/settings label="Open Settings" icon=list text="Settings is split into five sections, with a sidebar on computers and tabs on phones." -->
 
 ## 0.3.0 (2026-12-25)
 
@@ -17,7 +19,7 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 ## 0.2.0 (2026-12-24)
 
 - **Update when something new arrives.** Point Radarr and Sonarr's webhook at Shelfwise (Settings shows the URL and steps). When they import a movie or show, Shelfwise waits for Plex to add it, then rebuilds only the collections it belongs in.
-  <!-- app: link=#/settings label="Set it up in Settings" icon=refresh text="Radarr and Sonarr tell Shelfwise about each import, and only the collections that title belongs in are rebuilt." -->
+  <!-- app: link=#/settings/arr label="Set it up in Settings" icon=refresh text="Radarr and Sonarr tell Shelfwise about each import, and only the collections that title belongs in are rebuilt." -->
 - **Automatic franchises.** New collection → Automatic franchises makes one collection for every TMDB franchise you own enough movies from (Star Wars, Toy Story, John Wick…), and can keep checking weekly for new ones. Delete one and it stays gone. Kometa's `tmdb_collection` dynamic collections import as this.
   <!-- app: link=#/franchises label="Find your franchises" icon=franchise text="One collection for every franchise you own a few movies from, kept up to date by itself." -->
 - **Search and sort the Collections page** by name, size, last built, newest or oldest. Your choice is remembered.
