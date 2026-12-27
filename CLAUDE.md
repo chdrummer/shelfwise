@@ -33,6 +33,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 | `app/progress.py` | Build percentage shown in the card spinner (`GET /api/progress`) |
 | `app/batch.py` | Background batch builds for starter packs, drafts and Build all (`GET /api/job`) |
 | `GET /api/activity`, `GET /api/server` | Top bar: what is building (any build, counted in `rules.py`), and the panel under the server name |
+| `POST /api/collections/selected` | One action for several collections (build, schedule, pause, resume, delete); the page side is "selecting several" in `app.js` |
 | `app/logs.py` | Rotating log in `/config/logs`, with secrets blanked out |
 | `app/backup.py` | Backup and restore |
 | `app/whatsnew.py` | "What's new" window, read from `CHANGELOG.md` |

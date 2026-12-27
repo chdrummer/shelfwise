@@ -791,6 +791,43 @@ def update_collection(cid: int, body: dict = Body(...)):
     return row
 
 
+@app.post("/api/collections/selected")
+def change_selected(body: dict = Body(...)):
+    """One action for several collections: build, schedule, pause, resume or delete.
+
+    Only the setting in question changes. One that fails doesn't stop the others."""
+    action = body.get("action")
+    rows = [r for r in (db.get_collection(i) for i in dict.fromkeys(_ids(body.get("ids")))) if r]
+    if not rows:
+        raise HTTPException(400, "Pick at least one collection.")
+    if action == "build":
+        return {"changed": len(rows), "failed": [], "job": batch.start([r["id"] for r in rows], backend())}
+    if action == "delete":
+        failed = []
+        if body.get("remove_from_plex"):
+            backend()  # stops here, before deleting anything, if Plex isn't connected
+        for r in rows:
+            try:
+                delete_collection(r["id"], remove_from_plex=bool(body.get("remove_from_plex")) and not r["rule"].get("draft"))
+            except Exception as e:
+                log.warning("Couldn't delete %s: %s", r["rule"]["name"], e)
+                failed.append(r["rule"]["name"])
+        return {"changed": len(rows) - len(failed), "failed": failed}
+    if action == "schedule" and body.get("schedule") in rules.SCHEDULES:
+        change = {"schedule": body["schedule"]}
+    elif action in ("pause", "resume"):
+        change = {"enabled": action == "resume"}
+    else:
+        raise HTTPException(400, "Unknown action.")
+    for r in rows:
+        db.update_collection(r["id"], {**r["rule"], **change})
+    return {"changed": len(rows), "failed": []}
+
+
+def _ids(v) -> list[int]:
+    return [int(i) for i in (v if isinstance(v, list) else []) if str(i).isdigit()]
+
+
 @app.delete("/api/collections/{cid}")
 def delete_collection(cid: int, remove_from_plex: bool = False):
     row = db.get_collection(cid)
@@ -1024,8 +1061,9 @@ def poster_from_url(body: dict = Body(...)):
 
 @app.post("/api/posters/apply")
 def posters_apply(body: dict = Body(...)):
-    """Give every built collection in a library the same poster style, and upload now."""
+    """Give every built collection in a library (or just the ones in ids) the same poster style, and upload now."""
     lib = str(body.get("library") or "")
+    only = set(_ids(body["ids"])) if "ids" in body else None
     style = dict(body.get("poster") or {})
     if style.get("style") not in posters.STYLES:
         raise HTTPException(400, "Pick a poster style.")
@@ -1036,7 +1074,7 @@ def posters_apply(body: dict = Body(...)):
     done, skipped, failed = 0, 0, []
     for row in db.list_collections():
         rule = row["rule"]
-        if rule["library"] != lib:
+        if rule["library"] != lib or (only is not None and row["id"] not in only):
             continue
         keep = {k: v for k, v in (rule.get("poster") or {}).items() if k in ("text",)}
         rule["poster"] = {**style, **keep}

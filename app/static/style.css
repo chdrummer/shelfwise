@@ -573,6 +573,32 @@ main { padding-top: 26px; }
 .menu.down { top: 52px; bottom: auto; min-width: 200px; }
 .menu button:hover { background: rgba(255,255,255,.08); }
 
+/* selecting several */
+.wall-art { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+.wall-art img { pointer-events: none; }
+.pick-title, .pick-acts, .pick-dot { display: none; }
+.picking .pick-title { display: block; margin: 0; font: 700 2rem/44px var(--display); letter-spacing: -.02em; white-space: nowrap; }
+.picking .pick-acts { display: flex; gap: 8px; order: 3; }
+.pick-acts button { min-height: 44px; padding: 0 18px; }
+#pick-done { font-weight: 600; }
+.picking .lib-titles, .picking .wall-tools, .picking .wall-new { display: none; }
+.picking .wall-meta .more-btn { visibility: hidden; }
+.picking .wall-art:hover { transform: none; box-shadow: none; }
+.picking .pick-dot { position: absolute; z-index: 2; top: 11px; right: 11px; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; border: 2px solid #fff; background: rgba(0,0,0,.4); color: transparent; }
+.picked .pick-dot { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+.picked .wall-art, .picked .wall-art:hover { box-shadow: 0 0 0 3px var(--bg), 0 0 0 6px var(--accent); }
+.picking main { padding-bottom: 130px; }
+.pick-bar { position: fixed; z-index: 26; left: 50%; bottom: 24px; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 8px; border-radius: 18px; background: #26262b; box-shadow: 0 18px 50px rgba(0,0,0,.65); }
+.pick-bar[hidden] { display: none; }
+.pick-bar > button { min-height: 46px; padding: 0 20px; border-radius: 12px; white-space: nowrap; }
+.pick-bar > button:not(.primary):not(:hover) { background: none; }
+.pick-bar > .icon-btn { padding: 0; width: 46px; }
+.pick-bar .menu { right: 8px; bottom: 70px; }
+.picking #job-bar { bottom: 100px; }
+.picking #toasts { bottom: 100px; }
+.pick-sched { display: grid; gap: 4px; }
+.pick-sched .check { min-height: 42px; }
+
 /* editor */
 .ed-head { position: sticky; top: 60px; z-index: 15; display: flex; align-items: center; gap: 8px; margin: -12px 0 14px; padding: 12px 0; background: var(--bg); }
 .ed-head > .icon-link { width: 44px; height: 44px; margin-left: -12px; }
@@ -722,6 +748,15 @@ main { padding-top: 26px; }
   .wall-sub { margin: 0 0 12px; gap: 0 14px; }
   .wall { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 14px; }
   .wall-meta .more-btn { width: 44px; margin-right: -12px; }
+  body.picking .tabbar.tabbar.tabbar { display: none; }
+  .picking .wall-head { position: sticky; top: 0; z-index: 18; margin: 0 -18px; padding: 4px 18px; background: var(--bg); }
+  .picking .pick-title { flex: 1; font-size: 1.5rem; }
+  .picking .pick-acts { gap: 0; }
+  .pick-acts button { padding: 0 10px; background: none; }
+  #pick-done { margin-right: -10px; }
+  .picking .wall-search { order: 4; }
+  .pick-bar { left: 0; right: 0; bottom: 0; transform: none; border-radius: 0; padding: 8px 14px calc(10px + env(safe-area-inset-bottom, 0px)); background: #1c1c21; border-top: 1px solid var(--hair); box-shadow: none; }
+  .pick-bar > button:not(.primary):not(.icon-btn) { flex: 1; padding: 0 6px; }
   .ed-title { flex-wrap: nowrap; }
   .name-box { flex: 0 1 auto; }
   .name-box::after, .name-box input[type=text] { font-size: 1.5rem; }

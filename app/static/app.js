@@ -278,6 +278,7 @@ async function route() {
     });
     if (document.body.dataset.page === "home") S.homeY = window.scrollY;  // where to come back to
     document.body.dataset.page = path.split("/")[1] || "home";
+    if (path !== "/" && picked) stopPicking();
     if (path !== "/") window.scrollTo(0, 0);
     if (S.status.connected && !S.libs.length) await loadLibs();
     if (!S.newsChecked && S.status.connected && !path.startsWith("/setup")) { S.newsChecked = true; setTimeout(checkWhatsNew, 700); }
@@ -463,6 +464,129 @@ function cardState(c) {
 }
 
 const onHome = () => ["", "/"].includes(location.hash.slice(1).split("?")[0]);
+// ---------------------------------------------------------------------------
+// selecting several collections: ⋯ › Select, or press and hold a poster on a phone
+// ---------------------------------------------------------------------------
+let picked = null;  // ids while selecting, otherwise null
+function startPicking(id = null) {
+  picked = new Set(id === null ? [] : [id]);
+  drawPicks();
+  if (id === null) $("#pick-all")?.focus();
+}
+function stopPicking() { picked = null; drawPicks(); }
+function pick(id) { if (!picked.delete(id)) picked.add(id); drawPicks(); }
+const pickShown = () => $$(".wall-card:not([hidden])", app).map((el) => Number(el.dataset.id));
+
+function drawPicks() {
+  document.body.classList.toggle("picking", !!picked);
+  const bar = $("#pick-bar");
+  if (!bar) return;
+  if (picked) picked = new Set(S.collections.filter((c) => c.rule.library === S.lib && picked.has(c.id)).map((c) => c.id));  // some may be gone
+  const n = picked ? picked.size : 0;
+  $$(".wall-card", app).forEach((el) => {
+    const on = !!picked && picked.has(Number(el.dataset.id)), art = $(".wall-art", el);
+    const name = $(".wall-meta b", el).textContent;
+    el.classList.toggle("picked", on);
+    art.setAttribute("aria-label", `${picked ? "Select" : "Open"} ${name}`);
+    if (picked) art.setAttribute("aria-pressed", on); else art.removeAttribute("aria-pressed");
+  });
+  bar.hidden = !n;
+  if (!n) $(".menu", bar)?.remove();
+  if (!picked) return;
+  $(".pick-title").textContent = n ? `${n} selected` : "Pick collections";
+  $('[data-p="build"]', bar).textContent = `Build ${n}`;
+  const shown = pickShown();
+  $("#pick-all").textContent = shown.length && shown.every((id) => picked.has(id)) ? "Select none" : "Select all";
+}
+
+function wirePicking() {
+  const bar = $("#pick-bar");
+  if (!bar) { stopPicking(); return; }
+  $("#pick-done").onclick = stopPicking;
+  $("#pick-all").onclick = () => {
+    const shown = pickShown(), all = shown.every((id) => picked.has(id));
+    shown.forEach((id) => (all ? picked.delete(id) : picked.add(id)));
+    drawPicks();
+  };
+  const chosen = () => S.collections.filter((c) => picked.has(c.id));
+  const count = (n) => `${n} collection${n === 1 ? "" : "s"}`;
+  const send = async (body, done) => {
+    try {
+      const r = await (body.action === "build" ? buildApi : api)("POST", "/api/collections/selected", { ids: [...picked], ...body });
+      done(r);
+    } catch (e) { toast(e.message, true); }
+  };
+  const go = {
+    build: () => send({ action: "build" }, () => { jobSeen = true; stopPicking(); watchJob(); pollProgress(); }),
+    poster: () => postersModal([...picked]),
+    schedule: () => {
+      const now = new Set(chosen().map((c) => c.rule.schedule)), same = now.size === 1 ? [...now][0] : "";
+      modal(`<h2>When should ${picked.size === 1 ? "it" : "they"} rebuild?</h2>
+        <p class="muted small">Changes only the schedule of ${count(picked.size)}.${same ? "" : " They have different schedules now."}</p>
+        <div class="pick-sched">${Object.entries(S.meta.schedules).map(([k, v]) => `<label class="check"><input type="radio" name="ps" value="${k}" ${k === same ? "checked" : ""}> ${esc(v)}</label>`).join("")}</div>
+        <div class="row end" style="margin-top:18px"><button data-x="no">Cancel</button><button class="primary" data-x="yes" ${same ? "" : "disabled"}>Save</button></div>`, (el) => {
+        const save = $('[data-x="yes"]', el);
+        $$("input", el).forEach((i) => (i.onchange = () => (save.disabled = false)));
+        $('[data-x="no"]', el).onclick = closeModal;
+        save.onclick = () => {
+          const schedule = $("input:checked", el).value;
+          save.disabled = true;
+          send({ action: "schedule", schedule }, (r) => { toast(`Schedule saved for ${count(r.changed)}`); viewHome(); }).finally(closeModal);
+        };
+      });
+    },
+    pause: () => send({ action: "pause" }, (r) => { toast(`Paused ${count(r.changed)}`); viewHome(); }),
+    resume: () => send({ action: "resume" }, (r) => { toast(`Resumed ${count(r.changed)}`); viewHome(); }),
+    del: async () => {
+      const list = chosen(), names = list.slice(0, 8).map((c) => esc(c.rule.name)).join(", ") + (list.length > 8 ? ` and ${list.length - 8} more` : "");
+      const ok = await confirmBox(`Delete ${count(list.length)}?`, `${names}. ${esc(APP())} will stop managing ${list.length === 1 ? "it" : "them"}. Your movies and shows aren't touched.`, "Delete",
+        list.every((c) => c.rule.draft) ? "" : `<label class="check"><input type="checkbox" name="plex" checked> Also remove ${list.length === 1 ? "the collection" : "them"} from Plex</label>`);
+      if (!ok || !picked) return;
+      $$("button", bar).forEach((b) => (b.disabled = true));
+      $('[data-p="build"]', bar).innerHTML = '<span class="spinner small-spin"></span> Deleting…';
+      await send({ action: "delete", remove_from_plex: !!ok.checks.plex }, (r) => {
+        toast(`Deleted ${count(r.changed)}${r.failed.length ? `. Couldn't delete ${r.failed.slice(0, 3).join(", ")}${r.failed.length > 3 ? "…" : ""}` : ""}`, !!r.failed.length);
+        if (!r.failed.length) stopPicking();
+      });
+      viewHome();
+    },
+    more: () => {
+      if ($(".menu", bar)) return $(".menu", bar).remove();
+      const list = chosen(), m = document.createElement("div");
+      m.className = "menu";
+      m.innerHTML = `${list.some((c) => c.rule.enabled) ? '<button data-m="pause">Pause</button>' : ""}
+        ${list.some((c) => !c.rule.enabled) ? '<button data-m="resume">Resume</button>' : ""}
+        <button class="danger" data-m="del">Delete</button>`;
+      $$("[data-m]", m).forEach((x) => (x.onclick = () => { m.remove(); go[x.dataset.m](); }));
+      bar.appendChild(m);
+      $("[data-m]", m).focus();
+    },
+  };
+  $$("[data-p]", bar).forEach((b) => (b.onclick = (e) => { e.stopPropagation(); go[b.dataset.p](); }));
+
+  // press and hold on a touch screen
+  $$(".wall-art", app).forEach((art) => {
+    let timer = null, x = 0, y = 0, held = false;
+    const stop = () => clearTimeout(timer);
+    art.addEventListener("pointerdown", (e) => {
+      held = false; stop();
+      if (e.pointerType !== "touch" || picked) return;
+      x = e.clientX; y = e.clientY;
+      timer = setTimeout(() => { held = true; navigator.vibrate?.(12); startPicking(Number(art.closest(".wall-card").dataset.id)); }, 480);
+    });
+    art.addEventListener("pointermove", (e) => { if (Math.hypot(e.clientX - x, e.clientY - y) > 10) stop(); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach((ev) => art.addEventListener(ev, stop));
+    art.addEventListener("contextmenu", (e) => { if (e.pointerType === "touch" || held || matchMedia("(hover: none)").matches) e.preventDefault(); });
+    art.addEventListener("click", (e) => { if (held) { held = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);  // letting go isn't a tap
+  });
+  drawPicks();
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || !picked || !$("#modal").hidden || !$("#server-panel").hidden) return;
+  const m = $("#pick-bar .menu");
+  if (m) { m.remove(); $('#pick-bar [data-p="more"]').focus(); } else stopPicking();
+}, true);
+
 async function viewHome() {
   // Builds call this when they finish. If you've moved on (say, to the editor), leave that page alone.
   if (!onHome()) return;
@@ -489,7 +613,8 @@ async function viewHome() {
       <button class="wall-art" data-a="edit" aria-label="Open ${esc(r.name)}"
         style="background: radial-gradient(120% 80% at 20% 10%, hsl(${hue} 80% 58%) 0%, transparent 60%), linear-gradient(170deg, hsl(${hue} 75% 52%) 0%, hsl(${(hue + 20) % 360} 70% 10%) 75%)">
         <span class="wall-fallback"><span>${esc(r.name)}</span></span>
-        <img alt="" loading="lazy" src="/api/collections/${c.id}/poster?v=${Math.round(c.last_run || 0)}" onerror="this.remove()">
+        <img alt="" loading="lazy" draggable="false" src="/api/collections/${c.id}/poster?v=${Math.round(c.last_run || 0)}" onerror="this.remove()">
+        <span class="pick-dot" aria-hidden="true">${svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 15, 3.4)}</span>
       </button>
       <div class="wall-meta"><div><b title="${esc(r.name)}">${esc(r.name)}</b><small title="${esc(c.last_message || "")}">${meta}</small></div>
         <button class="more-btn" data-a="menu" aria-label="More actions for ${esc(r.name)}">${ICON.dots(16)}</button></div>
@@ -501,6 +626,7 @@ async function viewHome() {
   app.innerHTML = `
     <section class="wall-head">
       ${libTitles()}
+      <h1 class="pick-title" aria-live="polite"></h1>
       <span class="spacer"></span>
       <div class="wall-tools">
         ${mine.length > 1 ? `<button type="button" class="icon-btn q-toggle" id="q-toggle" aria-label="Search" aria-expanded="${!!homeSearch}">${ICON.search()}</button>` : ""}
@@ -508,6 +634,7 @@ async function viewHome() {
       </div>
       ${mine.length > 1 ? `<label class="wall-search ${homeSearch ? "open" : ""}">${ICON.search()}<input type="search" id="wall-q" placeholder="Search" value="${esc(homeSearch)}" aria-label="Search collections"></label>` : ""}
       <a class="btn primary wall-new" href="#/new">New collection</a>
+      <div class="pick-acts"><button type="button" class="quiet-btn" id="pick-all">Select all</button><button type="button" id="pick-done">Done</button></div>
     </section>
     ${mine.length ? `<div class="wall-sub">
       <button type="button" class="sub-link" data-filter="all">${mine.length} collection${mine.length === 1 ? "" : "s"}</button>
@@ -521,7 +648,13 @@ async function viewHome() {
         <p class="muted">The quickest start is a starter pack: decades, genres, studios and more, built from what you actually have.</p>
         <div class="row"><a class="btn primary" href="#/packs">Browse starter packs</a><a class="btn" href="#/edit/new">Make my own</a><a class="btn" href="#/import">Import from Kometa</a></div></div>`
       : `<div class="wall">${shown.map(card).join("")}</div>
-        <p class="muted" id="wall-none" ${shown.length ? "hidden" : ""}>Nothing matches${homeSearch ? " your search" : " this filter"}.</p>`}`;
+        <p class="muted" id="wall-none" ${shown.length ? "hidden" : ""}>Nothing matches${homeSearch ? " your search" : " this filter"}.</p>
+        <div class="pick-bar" id="pick-bar" role="toolbar" aria-label="For the selected collections" hidden>
+          <button type="button" class="primary" data-p="build"></button>
+          <button type="button" data-p="poster">Poster</button>
+          <button type="button" data-p="schedule">Schedule</button>
+          <button type="button" class="icon-btn" data-p="more" aria-label="More for the selected collections" aria-haspopup="true">${ICON.dots()}</button>
+        </div>`}`;
   const applySearch = () => {
     const q = homeSearch.trim().toLowerCase();
     let any = false;
@@ -532,6 +665,7 @@ async function viewHome() {
     });
     const none = $("#wall-none", app);
     if (none) { none.hidden = any; none.textContent = q ? "Nothing matches your search." : "Nothing matches this filter."; }
+    drawPicks();
   };
   if ($("#wall-q", app)) {
     $("#wall-q", app).oninput = (e) => { homeSearch = e.target.value; applySearch(); };
@@ -563,19 +697,21 @@ async function viewHome() {
     closeMenus(); if (open) return;
     const m = document.createElement("div");
     m.className = "menu down";
-    m.innerHTML = `${mine.length > 1 ? '<button data-m="arrange">Arrange</button>' : ""}
+    m.innerHTML = `${mine.length > 1 ? '<button data-m="select">Select</button><button data-m="arrange">Arrange</button>' : ""}
       <button data-m="posters">Change posters</button>
       ${built ? '<button data-m="all">Build all</button>' : ""}
       ${counts.draft ? `<button data-m="drafts">Build ${counts.draft} draft${counts.draft === 1 ? "" : "s"}</button>` : ""}`;
-    const go = { arrange: () => (location.hash = "#/arrange"), posters: postersModal, all: buildAllNow, drafts: buildDrafts };
+    const go = { arrange: () => (location.hash = "#/arrange"), posters: () => postersModal(), select: () => startPicking(), all: buildAllNow, drafts: buildDrafts };
     $$("[data-m]", m).forEach((x) => (x.onclick = () => { closeMenus(); go[x.dataset.m](); }));
     host.appendChild(m);
     $("[data-m]", m).focus();
   };
+  wirePicking();
   $$(".wall-card").forEach((el) => {
     const id = el.dataset.id;
     const c = S.collections.find((x) => String(x.id) === id);
     const act = async (a, b) => {
+      if (a === "edit" && picked) return pick(c.id);
       if (a === "edit") location.hash = `#/edit/${id}`;
       if (a === "run") {
         closeMenus();
@@ -991,22 +1127,23 @@ function posterEditor(box, ruleOrHolder, getRule, { allowUpload = true, allowTex
   return refresh;
 }
 
-async function postersModal() {
-  const mine = S.collections.filter((c) => c.rule.library === S.lib).sort(byPlexOrder);
+async function postersModal(ids = null) {
+  const mine = S.collections.filter((c) => c.rule.library === S.lib && (!ids || ids.includes(c.id))).sort(byPlexOrder);
+  const many = `${mine.length} collection${mine.length === 1 ? "" : "s"}`;
   const sample = clone((mine.find((c) => !c.rule.draft) || mine[0]).rule);
   const def = await defaultPoster();
   const holder = { poster: def.style !== "none" ? def : { style: "mosaic", color: "auto", font: "bold" } };
   const built = mine.filter((c) => !c.rule.draft).length;
-  modal(`<h2>Posters for every collection</h2>
-    <p class="muted small">Gives all ${mine.length} collections in ${esc(S.libs.find((l) => l.key === S.lib)?.title || "")} the same look. Each poster uses its own collection's name and contents. Preview shown for “${esc(sample.name)}”.</p>
+  modal(`<h2>Posters for ${ids ? many : "every collection"}</h2>
+    <p class="muted small">${ids ? `Gives ${mine.length === 1 ? "it" : "them all"} the same look.` : `Gives all ${mine.length} collections in ${esc(S.libs.find((l) => l.key === S.lib)?.title || "")} the same look.`} Each poster uses its own collection's name and contents. Preview shown for “${esc(sample.name)}”.</p>
     <div id="pm-ui"></div>
-    <div class="row end" style="margin-top:16px"><button id="pm-cancel">Cancel</button><button class="primary" id="pm-go">Apply to ${mine.length} collections</button></div>`, (el) => {
+    <div class="row end" style="margin-top:16px"><button id="pm-cancel">Cancel</button><button class="primary" id="pm-go">Apply to ${many}</button></div>`, (el) => {
     posterEditor($("#pm-ui", el), holder, () => ({ ...sample, poster: holder.poster }), { allowUpload: false, allowText: false });
     $("#pm-cancel", el).onclick = closeModal;
     $("#pm-go", el).onclick = async (e) => {
       e.target.disabled = true; e.target.innerHTML = `<span class="spinner"></span> Making ${built} posters…`;
       try {
-        const r = await api("POST", "/api/posters/apply", { library: S.lib, poster: holder.poster });
+        const r = await api("POST", "/api/posters/apply", { library: S.lib, poster: holder.poster, ...(ids ? { ids } : {}) });
         closeModal();
         toast(`Updated ${r.updated} poster${r.updated === 1 ? "" : "s"}${r.failed.length ? `, ${r.failed.length} failed` : ""}. Drafts get theirs when built.`, !!r.failed.length);
         viewHome();
