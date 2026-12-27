@@ -924,8 +924,7 @@ def server_details():
     coming = [t for t in (schedule.next_slot(p) for p in plans) if t]
     return {"up": up, "sizes": sizes, "last_build": max((r["last_run"] for r in built), default=None),
             "problems": sum(r["last_status"] == "error" for r in built),
-            "next_build": min(coming, default=None), "time_zone": schedule.zone_name(),
-            "can_build": any(r["rule"].get("enabled", True) for r in rows)}
+            "next_build": min(coming, default=None), "time_zone": schedule.zone_name()}
 
 
 @app.post("/api/run-all")

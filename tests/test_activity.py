@@ -90,7 +90,7 @@ def test_server_panel(client):
     a, bad = _add("Fine"), _add("Broken", schedule="weekly")
     _add("Draft", draft=True)
     r = client.get("/api/server").json()
-    assert r["last_build"] is None and r["next_build"] and r["can_build"]
+    assert r["last_build"] is None and r["next_build"]
     db.record_run(a, "ok", "x"), db.record_run(bad, "error", "x")
     r = client.get("/api/server").json()
     assert r["problems"] == 1 and r["last_build"] and r["sizes"]["1"] > 0

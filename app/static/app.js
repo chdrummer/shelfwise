@@ -195,8 +195,6 @@ function drawServer() {
   pill.setAttribute("aria-label", `${text}. Server details`);
   const now = $("#server-panel .sp-now");
   if (now) { now.hidden = !on; now.textContent = on ? (activity.names || []).join(", ") || "Getting ready" : ""; }
-  const all = $('#server-panel [data-sp="build"]');
-  if (all) all.disabled = on || down || all.dataset.off === "1";
 }
 async function loadServerPanel() {
   const box = $("#server-panel"), row = (k, v, cls = "") => `<dt>${k}</dt><dd class="${cls}">${v}</dd>`;
@@ -221,9 +219,8 @@ async function loadServerPanel() {
       ${row("Next build", d.next_build ? when(d.next_build) : "Only by hand")}
     </dl>
     <p class="sp-now small muted" hidden></p>
-    <div class="sp-acts"><button type="button" data-sp="build" data-off="${d.can_build ? 0 : 1}">Build all</button><button type="button" data-sp="refresh" ${d.up ? "" : "disabled"}>Refresh</button></div>`;
+    <div class="sp-acts"><button type="button" data-sp="refresh" ${d.up ? "" : "disabled"}>Refresh libraries</button></div>`;
   drawServer();
-  $('[data-sp="build"]', box).onclick = buildAllNow;
   $('[data-sp="refresh"]', box).onclick = async (e) => {
     const b = e.currentTarget; b.disabled = true; b.innerHTML = '<span class="spinner small-spin"></span> Reading…';
     try {
