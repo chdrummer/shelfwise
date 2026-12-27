@@ -9,7 +9,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Optional
 
-from . import db, originals
+from . import changes, db, originals
 from .backend import Backend
 from .media import SORTS, Item, clean_filters, matches, sort_items
 from .sources import external
@@ -299,7 +299,7 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True, since:
             raise RuleError("Collection not found.")
         if since is not None and (row["last_run"] or 0) > since:
             return {"status": "skipped", "message": "Already built"}
-        incomplete = False
+        incomplete, items = False, []
         try:
             rule = normalize(row["rule"])
             from . import seasons
@@ -317,7 +317,7 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True, since:
             progress.report(3, "Reading lists")
             # Random order: a new shuffle every build, not one per day
             res = resolve(rule, backend, settings_dict(), seed=f"{rule['name']}-{time.time_ns()}")
-            incomplete = bool(res.incomplete)
+            incomplete, items = bool(res.incomplete), res.items
             progress.report(30, "Updating Plex")
             if res.warnings and not res.items:
                 result = {"status": "error", "message": "; ".join(res.warnings)}
@@ -361,7 +361,11 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True, since:
             from .plex_backend import error_text
             result = {"status": "error", "message": error_text(e)}
         result["message"] = clean(result["message"])  # never keep a key or token in the build history
-        db.record_run(cid, result["status"], result["message"], failed=result["status"] == "error" or incomplete)
+        at = db.record_run(cid, result["status"], result["message"], failed=result["status"] == "error" or incomplete)
+        try:
+            changes.save(cid, at, _round["at"] or at, result, items, row["rule"]["library"], backend)
+        except Exception:  # the build itself is fine
+            log.exception("Couldn't save what the build changed")
         return result
 
 
@@ -385,13 +389,17 @@ def put_back(cid: int, backend: Backend) -> dict:
 
 _in_line: Counter = Counter()  # ids given to run_many or run_one that haven't finished yet
 _in_line_lock = threading.Lock()
-_round = {"done": 0, "total": 0}  # since the line was last empty, for "Building 4 of 12"
+# Since the line was last empty, for "Building 4 of 12". `at` is when it started: builds that ran together
+# share it (see changes.py). A nightly build can be two lines right after each other; that's one round.
+_round = {"done": 0, "total": 0, "at": 0.0, "end": 0.0}
 
 
 def _join_line(ids: list):
     with _in_line_lock:
         if not _in_line:
             _round.update(done=0, total=0)
+            if time.time() - _round["end"] > 1:
+                _round["at"] = time.time()
         _in_line.update(ids)
         _round["total"] += len(ids)
 
@@ -402,12 +410,13 @@ def _leave_line(cid):
         if _in_line[cid] <= 0:
             del _in_line[cid]
         _round["done"] += 1
+        _round["end"] = time.time()
 
 
 def round_status() -> dict:
     """{"done", "total"} of everything building or waiting; both 0 when nothing is."""
     with _in_line_lock:
-        return dict(_round) if _in_line else {"done": 0, "total": 0}
+        return {k: _round[k] if _in_line else 0 for k in ("done", "total")}
 
 
 def run_one(cid: int, backend: Backend) -> dict:

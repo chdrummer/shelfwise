@@ -88,12 +88,11 @@ class DemoBackend(Backend):
             return {"status": "empty", "message": "Nothing matched, so no collection was created."}
         have = have or []
         if rule.get("mode", "sync") == "sync":
-            added = len(set(want) - set(have))
-            removed = len(set(have) - set(want))
             new = want
         else:
             new = have + [k for k in want if k not in have]
-            added, removed = len(new) - len(have), 0
+        plus, minus = [k for k in new if k not in have], [k for k in have if k not in new]
+        added, removed = len(plus), len(minus)
         created = (str(lib_key), title) not in self._collections
         self._collections[(str(lib_key), title)] = new
         vis = rule.get("visibility") or {}
@@ -101,7 +100,8 @@ class DemoBackend(Backend):
             self._visibility[(str(lib_key), title)] = {**self._visibility.get((str(lib_key), title), {}), **vis}
         verb = "Created" if created else "Updated"
         return {"status": "ok", "message": f"{verb}: {len(new)} items (+{added} / -{removed})",
-                "added": added, "removed": removed, "total": len(new)}
+                "added": added, "removed": removed, "total": len(new),
+                "created": created, "added_keys": [] if created else plus, "removed_keys": minus}
 
     def set_sort_title(self, lib_key, title, sort_title):
         if (str(lib_key), title) not in self._collections:

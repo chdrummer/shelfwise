@@ -362,6 +362,8 @@ class PlexBackend(Backend):
         col = self._collection(lib_key, title)
         mode = rule.get("mode", "sync")
         added = removed = 0
+        to_add: list[str] = []
+        gone: list[str] = []
         stuck: list[str] = []
 
         if col is None:
@@ -397,7 +399,7 @@ class PlexBackend(Backend):
                 added = len(to_add)
             if to_remove:
                 progress.report(55, "Removing titles")
-                removed, stuck = self._remove(col, to_remove)
+                removed, stuck = self._remove(col, to_remove, gone)
             progress.report(60)
 
         col.reload()
@@ -435,7 +437,8 @@ class PlexBackend(Backend):
         if not ordered:
             msg += ", couldn't finish the order (the next build does the rest)"
         return {"status": "ok", "message": msg,
-                "added": added, "removed": removed, "total": len(want), "stuck": stuck}
+                "added": added, "removed": removed, "total": len(want), "stuck": stuck,
+                "created": created, "added_keys": to_add, "removed_keys": gone}
 
     def _patiently(self, title: str, send: Callable, done: Optional[Callable] = None):
         """Make a change in Plex. If Plex is busy, wait and try again.
@@ -471,11 +474,15 @@ class PlexBackend(Backend):
             self._patiently(col.title, lambda: col.addItems(left), all_in)
             progress.report(0, lo=35, hi=55, done=i + ADD_AT_ONCE, total=len(keys))
 
-    def _remove(self, col, keys: list[str]) -> tuple[int, list[str]]:
+    def _remove(self, col, keys: list[str], gone: Optional[list] = None) -> tuple[int, list[str]]:
         """Remove titles from a collection. If Plex refuses, retry once per title, then skip
-        the ones it still won't remove so one broken entry doesn't fail the whole build."""
+        the ones it still won't remove so one broken entry doesn't fail the whole build.
+
+        `gone` collects the keys that were removed."""
+        gone = [] if gone is None else gone
         try:
             col.removeItems(self._fetch(keys))
+            gone.extend(keys)
             return len(keys), []
         except Exception as e:
             log.warning("Removing %d titles from '%s' failed (%s); trying one at a time", len(keys), col.title, e)
@@ -495,6 +502,7 @@ class PlexBackend(Backend):
                     last = e
             if ok:
                 removed += 1
+                gone.append(k)
             else:
                 log.warning("Plex would not remove item %s from '%s': %s", k, col.title, last)
                 stuck.append(self._label(k))

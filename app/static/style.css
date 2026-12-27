@@ -792,3 +792,50 @@ main { padding-top: 26px; }
   .ar-count { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .opt summary svg, .wall-art { transition: none; } .wall-art:hover { transform: none; } }
+
+/* what the last builds changed */
+.up { color: var(--good); }
+.down { color: #fb8a8a; }
+.wall-line { display: flex; align-items: center; min-width: 0; }
+.wall-meta .wall-line small { flex: 0 1 auto; min-width: 0; }
+.delta { flex: none; display: flex; gap: 7px; min-height: 44px; margin: -12px 0; padding: 0 9px; border: 0; border-radius: 9px; background: none; font-size: 13px; }
+.delta:hover { background: none; text-decoration: underline; }
+.delta i, .chg-rows i { font-style: normal; font-weight: 600; font-variant-numeric: tabular-nums; }
+.picking .delta { visibility: hidden; }
+.toast.has-act { display: flex; align-items: center; gap: 4px; padding: 0 6px 0 16px; }
+.toast button { flex: none; min-height: 44px; padding: 0 10px; border: 0; background: none; color: #b93415; font-weight: 600; }
+.toast button:hover { background: none; text-decoration: underline; }
+.toast.bad button { color: #fff; text-decoration: underline; }
+.server-panel .link { padding: 12px 0; margin: -12px 0; border: 0; background: none; color: var(--accent); font: inherit; }
+.server-panel .link:hover { background: none; text-decoration: underline; }
+.modal.chg .modal-card { width: min(680px, 100%); padding: 24px 26px 18px; border-radius: 18px; }
+.chg-head { display: flex; align-items: flex-start; padding-right: 36px; }
+.chg-head h2 { margin: 0; font-size: 1.5rem; overflow-wrap: anywhere; }
+.chg-head p { margin: 4px 0 0; font-size: 14px; }
+.chg-back { flex: none; margin: -6px 2px 0 -12px; background: none; }
+.chg h3 { margin: 22px 0 12px; font-size: 15px; }
+.chg .posters { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px 12px; }
+.chg .poster .img { position: relative; overflow: hidden; border: 0; }
+.chg .poster .img img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.chg .posters.down .img { opacity: .5; }
+.chg .poster .t { display: -webkit-box; color: var(--text); font-size: 13px; line-height: 1.3; margin-top: 7px; white-space: normal; }
+.chg .poster .y { color: var(--muted); font-size: 12.5px; }
+.chg-rows { border-top: 1px solid var(--hair); }
+.chg h3 + .chg-rows { margin-top: -4px; }
+.chg-rows.wide { margin-top: 16px; }
+.chg-rows + p { margin: 14px 0 8px; }
+.chg-rows button { display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; min-height: 46px; padding: 0; border: 0; border-bottom: 1px solid var(--hair); border-radius: 0; background: none; color: var(--text); font-weight: 400; text-align: left; }
+.chg-rows button:hover { background: var(--soft); }
+.chg-rows button > svg { flex: none; color: var(--muted); }
+.chg-rows.wide button { padding: 10px 0; }
+.chg-rows .grow { flex: 1; min-width: 0; }
+.chg-rows b, .chg-rows small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chg-rows b { font-weight: 600; }
+.chg-rows small { margin-top: 2px; font-size: 13.5px; color: var(--muted); }
+.chg-art { flex: none; position: relative; width: 32px; height: 48px; border-radius: 6px; overflow: hidden; }
+.chg-art img { width: 100%; height: 100%; object-fit: cover; }
+@media (max-width: 860px) {
+  .modal.chg { padding: 14px 14px 90px; }
+  .modal.chg .modal-card { padding: 20px 18px 14px; }
+  .chg .posters { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

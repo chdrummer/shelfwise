@@ -4,6 +4,8 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 
 ## 0.5.1 (unreleased)
 
+- **See what each build changed.** Collections that changed show a small **+4 −4** next to their title count until their next build. Click it for the posters that were added and removed, and earlier builds below. After a batch, "5 changed" in the message lists just those collections. For your nightly builds, open the panel under your server's name and click **Changed**. It keeps the last 10 changes per collection, starting with the first build after this update.
+  <!-- app: link=#/ label="Go to Collections" icon=refresh title="See what changed" text="Collections that changed show a small +4 −4 after a build. Click it to see which titles came and went." -->
 - **Shelfwise asks before changing a collection it didn't make.** If Plex already has one with the same name, from Kometa or made by hand, you choose whether to take it over or leave it alone. Before, it was changed without asking. The original is saved first, and **Restore original** in the collection's ⋯ menu puts it back. Scheduled builds never take one over, and Plex smart collections are always left alone.
   <!-- app: link=#/ label="Go to Collections" icon=backup title="Asks before taking over" text="If Plex already has a collection with the same name, Shelfwise asks first and saves the original, so you can restore it." -->
 - **Fixed: the preview said "since the last build"** for collections Shelfwise had never built.

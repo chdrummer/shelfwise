@@ -29,6 +29,20 @@ CREATE TABLE IF NOT EXISTS runs (
     status TEXT,
     message TEXT
 );
+CREATE TABLE IF NOT EXISTS changes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    collection_id INTEGER,
+    at REAL,
+    round REAL,
+    total INTEGER,
+    new INTEGER,
+    n_added INTEGER,
+    n_removed INTEGER,
+    added TEXT,
+    removed TEXT
+);
+CREATE INDEX IF NOT EXISTS changes_by_collection ON changes(collection_id);
+CREATE TABLE IF NOT EXISTS rounds (at REAL PRIMARY KEY, built INTEGER, changed INTEGER);
 """
 
 
@@ -134,11 +148,12 @@ def delete_collection(cid: int) -> None:
         c = connect()
         c.execute("DELETE FROM collections WHERE id=?", (cid,))
         c.execute("DELETE FROM runs WHERE collection_id=?", (cid,))
+        c.execute("DELETE FROM changes WHERE collection_id=?", (cid,))
         c.commit()
 
 
-def record_run(cid: int, status: str, message: str, failed: Optional[bool] = None) -> None:
-    """`failed` (default: status is "error") counts failures in a row, for retries."""
+def record_run(cid: int, status: str, message: str, failed: Optional[bool] = None) -> float:
+    """`failed` (default: status is "error") counts failures in a row, for retries. Returns the time saved."""
     failed = status == "error" if failed is None else failed
     now = time.time()
     with _lock:
@@ -157,6 +172,51 @@ def record_run(cid: int, status: str, message: str, failed: Optional[bool] = Non
             "DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY id DESC LIMIT 500)"
         )
         c.commit()
+    return now
+
+
+# ---- what builds changed (see changes.py) ---------------------------------
+
+def add_change(cid, at, round_, total, new, n_added, n_removed, added, removed, keep) -> None:
+    with _lock:
+        c = connect()
+        if not c.execute("SELECT 1 FROM collections WHERE id=?", (cid,)).fetchone():
+            return  # deleted while it was building
+        c.execute("INSERT INTO changes(collection_id,at,round,total,new,n_added,n_removed,added,removed) "
+                  "VALUES(?,?,?,?,?,?,?,?,?)", (cid, at, round_, total, int(new), n_added, n_removed, added, removed))
+        c.execute("DELETE FROM changes WHERE collection_id=? AND id NOT IN "
+                  "(SELECT id FROM changes WHERE collection_id=? ORDER BY id DESC LIMIT ?)", (cid, cid, keep))
+        c.commit()
+
+
+def count_build(round_: float, changed: bool, keep: int) -> None:
+    with _lock:
+        c = connect()
+        c.execute("INSERT INTO rounds(at,built,changed) VALUES(?,1,?) ON CONFLICT(at) DO UPDATE SET "
+                  "built=built+1, changed=changed+excluded.changed", (round_, int(changed)))
+        c.execute("DELETE FROM rounds WHERE at NOT IN (SELECT at FROM rounds ORDER BY at DESC LIMIT ?)", (keep,))
+        c.commit()
+
+
+def changes(cid: Optional[int] = None) -> list:
+    """Kept changes, newest first: of one collection, or of all with their rule."""
+    with _lock:
+        return connect().execute(
+            "SELECT h.*, c.rule FROM changes h JOIN collections c ON c.id=h.collection_id "
+            "WHERE ? IS NULL OR h.collection_id=? ORDER BY h.id DESC", (cid, cid)).fetchall()
+
+
+def rounds() -> list:
+    with _lock:
+        return connect().execute("SELECT * FROM rounds ORDER BY at DESC").fetchall()
+
+
+def last_changes() -> dict:
+    """{collection id: {new, added, removed}} for collections whose last build changed them."""
+    with _lock:
+        rows = connect().execute("SELECT h.collection_id, h.new, h.n_added, h.n_removed FROM changes h "
+                                 "JOIN collections c ON c.id=h.collection_id AND c.last_run=h.at").fetchall()
+    return {r["collection_id"]: {"new": bool(r["new"]), "added": r["n_added"], "removed": r["n_removed"]} for r in rows}
 
 
 def clean_messages(clean) -> int:

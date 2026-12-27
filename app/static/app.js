@@ -27,12 +27,18 @@ function buildApi(...args) {
 }
 const APP = () => (S.status && S.status.app_name) || "Shelfwise";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-function toast(msg, bad = false) {
+function toast(msg, bad = false, act = null) {  // act: { label, run } adds a button
   const t = document.createElement("div");
   t.className = "toast" + (bad ? " bad" : "");
   t.textContent = msg;
+  if (act) {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = act.label;
+    b.onclick = () => { t.remove(); act.run(); };
+    t.classList.add("has-act"); t.appendChild(b);
+  }
   $("#toasts").appendChild(t);
-  setTimeout(() => t.remove(), bad ? 6000 : 3200);
+  setTimeout(() => t.remove(), act ? 10000 : bad ? 6000 : 3200);
 }
 function ago(ts) {
   if (!ts) return "never";
@@ -52,7 +58,7 @@ function modal(html, onMount) {
   m.hidden = false;
   if (onMount) onMount($("#modal-body"));
 }
-function closeModal() { $("#modal").hidden = true; $("#modal").classList.remove("news"); $("#modal-body").innerHTML = ""; }
+function closeModal() { $("#modal").hidden = true; $("#modal").classList.remove("news", "chg"); $("#modal-body").innerHTML = ""; }
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" || e.target.classList.contains("modal-x")) closeModal(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
 
@@ -65,6 +71,70 @@ function confirmBox(title, text, okLabel = "Confirm", extraHtml = "") {
       el.querySelector('[data-a="yes"]').onclick = () => { const r = { el: el.cloneNode(true), checks: {} };
         $$("input[type=checkbox]", el).forEach((c) => (r.checks[c.name] = c.checked)); closeModal(); resolve(r); };
     });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// what the last builds changed
+// ---------------------------------------------------------------------------
+const deltaHtml = (c) => (c.added ? `<i class="up">+${c.added.toLocaleString()}</i>` : "") + (c.removed ? `<i class="down">−${c.removed.toLocaleString()}</i>` : "");
+const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
+const seeChange = (res, id) => (res.change && !res.change.new ? { label: "See changes", run: () => showChanges(id) } : null);
+function whenBuilt(ts) {
+  const d = new Date(ts * 1000), time = d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  const ago_ = (n) => { const x = new Date(); x.setDate(x.getDate() - n); return x.toDateString() === d.toDateString(); };
+  return `${ago_(0) ? "Today" : ago_(1) ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" })} at ${time}`;
+}
+function changesWindow(html, onMount) {
+  modal(html, onMount);
+  $("#modal").classList.add("chg");
+  $("#modal").scrollTop = 0;
+}
+const backBtn = () => '<button type="button" class="icon-btn chg-back" data-back aria-label="Back">' + svg('<path d="M15 5l-7 7 7 7"/>', 18, 2.4) + "</button>";
+const chev = () => svg('<path d="M9 5l7 7-7 7"/>', 16, 2.4);
+
+/* One collection: what a build added and removed. `id` picks an earlier build. */
+async function showChanges(cid, id = null, back = null) {
+  let list;
+  try { list = (await api("GET", `/api/collections/${cid}/changes`)).changes; } catch (e) { return toast(e.message, true); }
+  const c = S.collections.find((x) => x.id === cid), at = Math.max(0, list.findIndex((x) => x.id === id)), now = list[at];
+  if (!now) return toast("Nothing has changed since Shelfwise started keeping track.");
+  const part = (word, n, items, cls) => !n ? "" : `<h3>${word} <span class="${cls}">${n.toLocaleString()}</span></h3>
+    <div class="posters ${cls}">${items.map((i) => { const h = nameHue(i.title); return `<div class="poster"><div class="img" style="background:linear-gradient(170deg,hsl(${h} 60% 42%),hsl(${h} 55% 12%))">${i.thumb ? `<img loading="lazy" alt="" src="${img(i.thumb)}" onerror="this.remove()">` : ""}</div>
+      <div class="t">${esc(i.title || "No longer in your library")}</div><div class="y">${i.year || ""}</div></div>`; }).join("")}</div>
+    ${n > items.length ? `<p class="small muted">and ${(n - items.length).toLocaleString()} more</p>` : ""}`;
+  const older = list.slice(at + 1);
+  changesWindow(`<div class="chg-head">${back ? backBtn() : ""}<div><h2>${esc(c?.rule.name || "Collection")}</h2><p class="muted">Built ${whenBuilt(now.at).replace(/^(Today|Yesterday)/, (x) => x.toLowerCase())} · ${plural(now.total, "title")}</p></div></div>
+    ${now.new ? `<p>This was the first build, so all ${plural(now.total, "title")} were new.</p>` : part("Added", now.added, now.added_items, "up") + part("Removed", now.removed, now.removed_items, "down")}
+    ${older.length ? `<h3>Earlier builds</h3><div class="chg-rows">${older.map((o) => `<button type="button" data-old="${o.id}"><span class="grow">${whenBuilt(o.at)}</span>${o.new ? `<span class="muted">New, ${plural(o.total, "title")}</span>` : deltaHtml(o)}${chev()}</button>`).join("")}</div>` : ""}`, (el) => {
+    if (back) $("[data-back]", el).onclick = back;
+    $$("[data-old]", el).forEach((b) => (b.onclick = () => showChanges(cid, Number(b.dataset.old), () => showChanges(cid, id, back))));
+  });
+}
+
+/* Every collection that changed in builds that ran together. */
+async function showAllChanges(at = null, back = null) {
+  let rounds;
+  try { rounds = (await api("GET", "/api/changes")).rounds; } catch (e) { return toast(e.message, true); }
+  const i = Math.max(0, rounds.findIndex((r) => r.at === at)), r = rounds[i];
+  if (!r) return toast("Nothing has been built yet.");
+  const text = (c) => c.new ? `New collection, ${plural(c.total, "title")}` : [["Added", c.added, c.some_added], ["Removed", c.removed, c.some_removed]].filter(([, n]) => n)
+    .map(([w, n, some], k) => { const more = n - some.length; return `${k ? w.toLowerCase() : w} ${some.length ? some.map(esc).join(", ") + (more ? ` and ${more.toLocaleString()} more` : "") : plural(n, "title")}`; }).join(" · ");
+  const tally = (cs) => { const fresh = cs.filter((c) => c.new).length, old = cs.length - fresh; return [old && `${old.toLocaleString()} changed`, fresh && `${fresh.toLocaleString()} new`].filter(Boolean).join(", "); };
+  const n = r.collections.length, older = rounds.slice(i + 1);
+  changesWindow(`<div class="chg-head">${back ? backBtn() : ""}<div><h2>What changed</h2><p class="muted">${whenBuilt(r.at)} · ${n ? `${n.toLocaleString()} of ${plural(r.built, "collection")}` : `${plural(r.built, "collection")} built, no changes`}</p></div></div>
+    ${n ? `<div class="chg-rows wide">${r.collections.map((c) => `<button type="button" data-c="${c.collection_id}" data-id="${c.id}">
+      <span class="chg-art" style="background:hsl(${nameHue(c.name)} 55% 32%)"><img alt="" loading="lazy" src="/api/collections/${c.collection_id}/poster" onerror="this.remove()"></span>
+      <span class="grow"><b>${esc(c.name)}</b><small>${text(c)}</small></span>${c.new ? "" : deltaHtml(c)}${chev()}</button>`).join("")}</div>` : ""}
+    ${n && r.same ? `<p class="small muted">${r.same === 1 ? "The other one" : `The other ${r.same.toLocaleString()}`} had no changes.</p>` : ""}
+    ${older.length ? `<h3>Earlier</h3><div class="chg-rows">${older.map((o) => `<button type="button" data-old="${o.at}"><span class="grow">${whenBuilt(o.at)}</span><span class="muted">${tally(o.collections)}</span>${chev()}</button>`).join("")}</div>` : ""}`, (el) => {
+    if (back) $("[data-back]", el).onclick = back;
+    const here = () => showAllChanges(r.at, back);
+    $$("[data-c]", el).forEach((b) => (b.onclick = async () => {
+      if (!S.collections.some((c) => c.id === Number(b.dataset.c))) S.collections = await api("GET", "/api/collections");
+      showChanges(Number(b.dataset.c), Number(b.dataset.id), here);
+    }));
+    $$("[data-old]", el).forEach((b) => (b.onclick = () => showAllChanges(Number(b.dataset.old), here)));
   });
 }
 
@@ -245,12 +315,14 @@ async function loadServerPanel() {
       ${row("Status", !d.up ? "Not answering" : S.status.demo ? "Demo data" : "Connected", d.up ? "good" : "bad")}
       ${S.libs.filter((l) => d.sizes[l.key] !== undefined).map((l) => row(esc(l.title), d.sizes[l.key].toLocaleString())).join("")}
       ${row("Last build", d.last_build ? `${when(d.last_build)}${d.problems ? `, <a href="#/settings/activity">${d.problems} problem${d.problems === 1 ? "" : "s"}</a>` : ", all good"}` : "Not yet")}
+      ${d.changed || d.rounds > 1 ? row("Changed", `<button type="button" class="link" data-sp="changed">${d.changed ? plural(d.changed, "collection") : "Nothing. See earlier"}</button>`) : ""}
       ${row("Next build", d.next_build ? when(d.next_build) : "Only by hand")}
       ${update.state === "behind" ? row(esc(APP()), `<a href="${esc(update.url)}" target="_blank" rel="noopener">Update available</a>`) : ""}
     </dl>
     <p class="sp-now small muted" hidden></p>
     <div class="sp-acts"><button type="button" data-sp="refresh" ${d.up ? "" : "disabled"}>Refresh libraries</button></div>`;
   drawServer();
+  if ($('[data-sp="changed"]', box)) $('[data-sp="changed"]', box).onclick = () => { $("#server-pill").click(); showAllChanges(); };
   $('[data-sp="refresh"]', box).onclick = async (e) => {
     const b = e.currentTarget; b.disabled = true; b.innerHTML = '<span class="spinner small-spin"></span> Reading…';
     try {
@@ -650,7 +722,7 @@ async function viewHome() {
         <img alt="" loading="lazy" draggable="false" src="/api/collections/${c.id}/poster?v=${Math.round(c.last_run || 0)}" onerror="this.remove()">
         <span class="pick-dot" aria-hidden="true">${svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 15, 3.4)}</span>
       </button>
-      <div class="wall-meta"><div><b title="${esc(r.name)}">${esc(r.name)}</b><small title="${esc(c.last_message || "")}">${meta}</small></div>
+      <div class="wall-meta"><div><b title="${esc(r.name)}">${esc(r.name)}</b><span class="wall-line"><small title="${esc(c.last_message || "")}">${meta}</small>${kind === "live" && c.change && !c.change.new ? `<button type="button" class="delta" data-a="changes" aria-label="See what changed in ${esc(r.name)}: ${c.change.added} added, ${c.change.removed} removed">${deltaHtml(c.change)}</button>` : ""}</span></div>
         <button class="more-btn" data-a="menu" aria-label="More actions for ${esc(r.name)}">${ICON.dots(16)}</button></div>
     </article>`;
   };
@@ -750,6 +822,7 @@ async function viewHome() {
     const c = S.collections.find((x) => String(x.id) === id);
     const act = async (a, b) => {
       if (a === "edit" && picked) return pick(c.id);
+      if (a === "changes") return picked ? pick(c.id) : showChanges(c.id);
       if (a === "edit") location.hash = `#/edit/${id}`;
       if (a === "run") {
         closeMenus();
@@ -759,7 +832,7 @@ async function viewHome() {
         el.dataset.local = "1";
         buildOverlay(el, { pct: 0, step: "Starting" });
         pollProgress();
-        try { const r = await buildApi("POST", `/api/collections/${id}/run?take_over=${ask.take_over}`); toast(r.message, r.status === "error"); }
+        try { const r = await buildApi("POST", `/api/collections/${id}/run?take_over=${ask.take_over}`); toast(r.message, r.status === "error", seeChange(r, c.id)); }
         catch (err) { toast(err.message, true); }
         viewHome();
       }
@@ -968,7 +1041,8 @@ async function watchJob() {
     bar?.remove();
     if (!jobSeen) return;
     jobSeen = false;
-    toast(`Built ${j.ok} collection${j.ok === 1 ? "" : "s"}${j.held ? `, left ${j.held} alone (already in Plex)` : ""}${j.errors ? `, ${j.errors} had problems (see Settings › Activity & logs)` : ""}`, !!j.errors);
+    toast(`Built ${j.ok} collection${j.ok === 1 ? "" : "s"}${j.held ? `, left ${j.held} alone (already in Plex)` : ""}${j.errors ? `, ${j.errors} had problems (see Settings › Activity & logs)` : ""}`, !!j.errors,
+      j.changed ? { label: `${j.changed} changed`, run: () => showAllChanges() } : null);
     if (onHome()) viewHome();
     else if ($("#pack-job")) packsProgress(j);
     return;
@@ -1911,7 +1985,7 @@ async function viewEditor(id, params) {
       const body = { rule, build, remove_old: removeOld };
       const send = body.build ? buildApi : api;
       const res = await (row ? send("PUT", `/api/collections/${row.id}`, body) : send("POST", "/api/collections", body));
-      if (res.result) toast(res.result.message, ["error", "held"].includes(res.result.status));
+      if (res.result) toast(res.result.message, ["error", "held"].includes(res.result.status), seeChange(res.result, res.id));
       else toast("Saved");
       if (btn.isConnected) location.hash = "#/";  // still on this page
     } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = label; }

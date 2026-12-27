@@ -46,7 +46,7 @@ def test_counts_a_scheduled_round(client, monkeypatch):
     assert client.get("/api/activity").json()["total"] == 0
     # the next round counts from the start again
     rules.run_many(ids[:1], b)
-    assert rules._round == {"done": 1, "total": 1}
+    assert (rules._round["done"], rules._round["total"]) == (1, 1)
 
 
 def test_one_build_and_a_batch(client, monkeypatch):

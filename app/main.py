@@ -20,7 +20,7 @@ from .sources import external
 from .sources import imdb as imdb_source
 
 from . import schedule as schedule_mod
-from . import batch, config, db, kometa_import, originals, plex_auth, poster_service, posters, rules, seasons, starter_packs
+from . import batch, changes, config, db, kometa_import, originals, plex_auth, poster_service, posters, rules, seasons, starter_packs
 from .backend import Backend
 from .demo_backend import DemoBackend
 from .media import FILTER_KEYS, SORTS
@@ -707,8 +707,20 @@ def image(path: str):
 # ---------------------------------------------------------------------------
 @app.get("/api/collections")
 def list_collections():
-    saved = originals.saved_ids()
-    return [{**row, "original": row["id"] in saved} for row in db.list_collections()]
+    saved, changed = originals.saved_ids(), db.last_changes()
+    return [{**row, "original": row["id"] in saved, "change": changed.get(row["id"])} for row in db.list_collections()]
+
+
+@app.get("/api/changes")
+def what_changed():
+    """The last builds, with what they changed in each collection."""
+    return {"rounds": changes.rounds()}
+
+
+@app.get("/api/collections/{cid}/changes")
+def collection_changes(cid: int):
+    """What the last builds added to a collection and took out."""
+    return {"changes": changes.for_collection(cid, backend(required=False))}
 
 
 @app.post("/api/in-plex")
@@ -992,8 +1004,10 @@ def server_details():
     built = [r for r in rows if r["last_run"]]
     plans = {r["rule"].get("schedule", "daily") for r in rows if r["rule"].get("enabled", True)}
     coming = [t for t in (schedule.next_slot(p) for p in plans) if t]
+    rounds = [r for i, r in enumerate(changes.rounds()) if r["collections"] or not i]
     return {"up": up, "sizes": sizes, "last_build": max((r["last_run"] for r in built), default=None),
             "problems": sum(r["last_status"] == "error" for r in built),
+            "changed": len(rounds[0]["collections"]) if rounds else 0, "rounds": len(rounds),
             "next_build": min(coming, default=None), "time_zone": schedule.zone_name()}
 
 
