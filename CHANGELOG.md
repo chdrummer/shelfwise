@@ -2,7 +2,7 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
 
-## 0.4.1 (unreleased)
+## 0.4.1 (2026-12-27)
 
 - **Fixed: building several big collections at once could fail.** Plex couldn't keep up when one build added a few hundred titles while others were being put in order, so most of a big starter pack could end in an error. Shelfwise now sends Plex one change at a time, adds titles in small groups, and waits and tries again when Plex is busy. If it still can't finish, the message says so in plain words.
   <!-- app: link=#/packs label="Browse starter packs" icon=refresh title="Big starter packs build properly" text="Building many large collections together no longer overwhelms Plex. If Plex is busy, Shelfwise waits and tries again." -->

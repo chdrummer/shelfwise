@@ -13,6 +13,9 @@
   <WebUI>http://[IP]:[PORT:8765]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/chdrummer/shelfwise/main/unraid/shelfwise.xml</TemplateURL>
   <Changes>
+### 0.4.1 (2026-12-27)
+- Fixed: building several big collections at once, like a large starter pack, could overwhelm Plex and fail
+- When Plex is busy, Shelfwise waits and tries again, and says so in plain words if it can't finish
 ### 0.4.0 (2026-12-26)
 - A cleaner look on every page, with a new phone layout
 - Titles you delete from Radarr or Sonarr aren't sent again
