@@ -2,7 +2,7 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
 
-## 0.3.2 (unreleased)
+## 0.4.0 (unreleased)
 
 - **A cleaner look.** The same style with a lot less clutter, on every page:
   <!-- app: link=#/ label="See your collections" icon=spark title="A cleaner look" text="Less clutter on every page. Arrange, Change posters and Build all are now under the ⋯ button on the Collections page." -->
