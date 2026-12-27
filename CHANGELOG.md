@@ -4,6 +4,8 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 
 ## 0.4.2 (unreleased)
 
+- **See builds in the top bar.** The logo's tiles light up while anything is building, including scheduled builds, and the top right shows "Building 4 of 12". Click your server's name (the dot on phones) for its status, library sizes, last and next build, and buttons to build everything or refresh your libraries. It turns red if Plex can't be reached.
+  <!-- app: icon=spark title="See builds in the top bar" text="The logo lights up while anything builds. Click your server's name for its status, library sizes and next build." -->
 - **Fixed: new collections could be built twice.** The check that runs every few minutes also picked up new collections that were still building or waiting, and built them again right after. It now skips anything that's already building or was just built.
 
 ## 0.4.1 (2026-12-27)

@@ -11,12 +11,15 @@
 </head>
 <body>
 <header class="topbar" id="topbar" hidden>
-  <a class="brand" href="#/"><img src="/static/icon.svg" alt=""><span id="brand-name">shelfwise<b>.</b></span></a>
+  <a class="brand" href="#/"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><rect class="t1" x="16" y="11" width="14" height="20" rx="3"/><rect class="t2" x="34" y="11" width="14" height="20" rx="3"/><rect class="t4" x="16" y="35" width="14" height="20" rx="3"/><rect class="t3" x="34" y="35" width="14" height="20" rx="3"/></svg><span id="brand-name">shelfwise<b>.</b></span></a>
   <nav id="nav" aria-label="Main menu">
     <a href="#/" data-route="home">Collections</a>
     <a href="#/settings" data-route="settings">Settings</a>
   </nav>
-  <span class="server" id="server-pill"></span>
+  <div class="server" id="server-box" hidden>
+    <button type="button" id="server-pill" aria-expanded="false" aria-controls="server-panel"><span class="dot"></span><span class="server-text"></span></button>
+    <div class="server-panel" id="server-panel" role="region" aria-label="Server details" hidden></div>
+  </div>
 </header>
 <main id="app"><div class="loading">Loading…</div></main>
 <nav class="tabbar" aria-label="Main">

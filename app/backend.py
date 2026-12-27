@@ -70,6 +70,11 @@ class Backend:
                 return lib
         return None
 
+    def library_sizes(self) -> dict[str, int]:
+        """How many titles each library has, for the ones already loaded. Never reads from Plex."""
+        with self._cache_lock:
+            return {str(k): len(v[1]) for k, v in self._cache.items()}
+
     def all_items(self, lib_key: str, fresh: bool = False) -> list[Item]:
         """The whole library, cached in memory and on disk.
 

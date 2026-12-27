@@ -20,6 +20,11 @@ async function api(method, path, body) {
   if (!res.ok) throw new Error((data && data.detail) || `Request failed (${res.status})`);
   return data;
 }
+/* Same, for something that builds: the top bar shows it right away instead of at its next check. */
+function buildApi(...args) {
+  setTimeout(pollActivity, 250);
+  return api(...args).finally(() => pollActivity());
+}
 const APP = () => (S.status && S.status.app_name) || "Shelfwise";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 function toast(msg, bad = false) {
@@ -153,11 +158,100 @@ async function refreshStatus() {
   const name = S.status.app_name || "Shelfwise";
   document.title = name;
   $("#brand-name").innerHTML = `${esc(name.toLowerCase())}<b>.</b>`;
-  const pill = $("#server-pill");
-  if (S.status.connected) {
-    pill.innerHTML = `<span class="dot ${S.status.demo ? "demo" : ""}"></span><b>${esc(S.status.server_name || "Plex")}</b>${S.status.demo ? " (demo)" : ""}`;
-  } else pill.textContent = "";
+  $("#server-box").hidden = !S.status.connected;
+  drawServer();
 }
+
+// ---------------------------------------------------------------------------
+// top bar: the logo lights up while anything builds, and the server's name opens a panel
+// ---------------------------------------------------------------------------
+let activity = {}, actTimer = null, actBusy = false;
+async function pollActivity() {
+  clearTimeout(actTimer);
+  if (actBusy) { actTimer = setTimeout(pollActivity, 300); return; }
+  if (!document.hidden && S.status?.connected) {
+    actBusy = true;
+    const was = activity.building;
+    try { activity = await api("GET", "/api/activity"); } catch { /* Shelfwise is restarting: look again */ }
+    actBusy = false;
+    drawServer();
+    if (was && !activity.building && !$("#server-panel").hidden) loadServerPanel();
+  }
+  actTimer = setTimeout(pollActivity, activity.building ? 1200 : 5000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) pollActivity(); });
+
+function buildingText() {
+  const { done, total, names } = activity;
+  if (total > 1) return `Building ${Math.min(done + 1, total)} of ${total}`;
+  return names?.length ? `Building ${names[0]}` : "Building";
+}
+function drawServer() {
+  const st = S.status, pill = $("#server-pill"), on = !!activity.building, down = !!activity.down;
+  document.body.classList.toggle("is-building", on);
+  const text = down ? "Can't reach Plex" : on ? buildingText() : `${st.server_name || "Plex"}${st.demo ? " (demo)" : ""}`;
+  $(".dot", pill).className = `dot ${down ? "down" : on ? "busy" : st.demo ? "demo" : ""}`;
+  if ($(".server-text", pill).textContent !== text) $(".server-text", pill).textContent = text;
+  pill.setAttribute("aria-label", `${text}. Server details`);
+  const now = $("#server-panel .sp-now");
+  if (now) { now.hidden = !on; now.textContent = on ? (activity.names || []).join(", ") || "Getting ready" : ""; }
+  const all = $('#server-panel [data-sp="build"]');
+  if (all) all.disabled = on || down || all.dataset.off === "1";
+}
+async function loadServerPanel() {
+  const box = $("#server-panel"), row = (k, v, cls = "") => `<dt>${k}</dt><dd class="${cls}">${v}</dd>`;
+  let d;
+  try {
+    if (!S.libs.length) await loadLibs();
+    d = await api("GET", "/api/server");
+  } catch (e) { if (!box.hidden) box.innerHTML = `<p class="small danger" style="margin:0">${esc(e.message)}</p>`; return; }
+  if (box.hidden) return;
+  const when = (ts) => {
+    const day = (t) => new Date(t).toLocaleDateString("en-US", { timeZone: zone });
+    let zone = d.time_zone; try { day(0); } catch { zone = undefined; }
+    const t = new Date(ts * 1000).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", timeZone: zone });
+    return day(ts * 1000) === day(Date.now()) || (ts * 1000 > Date.now() && ts * 1000 - Date.now() < 864e5) ? t
+      : `${new Date(ts * 1000).toLocaleDateString(undefined, { weekday: "short", timeZone: zone })} ${t}`;
+  };
+  const focus = box.contains(document.activeElement) ? document.activeElement.dataset.sp : null;
+  box.innerHTML = `<b class="sp-name">${esc(S.status.server_name || "Plex")}</b><dl>
+      ${row("Status", !d.up ? "Not answering" : S.status.demo ? "Demo data" : "Connected", d.up ? "good" : "bad")}
+      ${S.libs.filter((l) => d.sizes[l.key] !== undefined).map((l) => row(esc(l.title), d.sizes[l.key].toLocaleString())).join("")}
+      ${row("Last build", d.last_build ? `${when(d.last_build)}${d.problems ? `, <a href="#/settings/activity">${d.problems} problem${d.problems === 1 ? "" : "s"}</a>` : ", all good"}` : "Not yet")}
+      ${row("Next build", d.next_build ? when(d.next_build) : "Only by hand")}
+    </dl>
+    <p class="sp-now small muted" hidden></p>
+    <div class="sp-acts"><button type="button" data-sp="build" data-off="${d.can_build ? 0 : 1}">Build all</button><button type="button" data-sp="refresh" ${d.up ? "" : "disabled"}>Refresh</button></div>`;
+  drawServer();
+  $('[data-sp="build"]', box).onclick = buildAllNow;
+  $('[data-sp="refresh"]', box).onclick = async (e) => {
+    const b = e.currentTarget; b.disabled = true; b.innerHTML = '<span class="spinner small-spin"></span> Reading…';
+    try {
+      const r = await api("POST", "/api/libraries/refresh"); S.options = {};
+      toast("Up to date: " + r.map((l) => `${l.title} ${l.items.toLocaleString()}`).join(" · "));
+    } catch (err) { toast(err.message, true); }
+    if (!box.hidden) loadServerPanel();
+  };
+  if (focus) $(`[data-sp="${focus}"]`, box)?.focus();
+}
+function toggleServerPanel(open) {
+  const box = $("#server-panel"), pill = $("#server-pill");
+  if (open === !box.hidden) return;
+  box.hidden = !open;
+  pill.setAttribute("aria-expanded", open);
+  if (open) { box.innerHTML = '<p class="small muted" style="margin:0"><span class="spinner small-spin"></span> Checking…</p>'; loadServerPanel(); }
+}
+$("#server-pill").onclick = () => toggleServerPanel($("#server-panel").hidden);
+document.addEventListener("click", (e) => { if (!e.composedPath().includes($("#server-box"))) toggleServerPanel(false); });
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || $("#server-panel").hidden) return;
+  toggleServerPanel(false); $("#server-pill").focus();
+});
+async function buildAllNow() {
+  try { await buildApi("POST", "/api/run-all", { background: true }); jobSeen = true; watchJob(); pollProgress(); }
+  catch (err) { toast(err.message, true); }
+}
+
 async function loadLibs() {
   S.libs = await api("GET", "/api/libraries");
   if (!S.libs.find((l) => l.key === S.lib)) S.lib = S.libs[0]?.key || null;
@@ -170,11 +264,12 @@ function setLib(key) { S.lib = key; localStorage.setItem("sw.lib", key); }
 
 async function route() {
   closeModal();
+  toggleServerPanel(false);
   const hash = location.hash.slice(1) || "/";
   const [path, query] = hash.split("?");
   const params = new URLSearchParams(query || "");
   try {
-    if (!S.status) await refreshStatus();
+    if (!S.status) { await refreshStatus(); pollActivity(); }
     if (!S.meta) S.meta = await api("GET", "/api/meta");
     if (!S.status.connected && !path.startsWith("/setup")) { location.hash = "#/setup"; return; }
     $("#topbar").hidden = path.startsWith("/setup");
@@ -458,16 +553,12 @@ async function viewHome() {
     const withArr = mine.filter((c) => c.rule.draft && c.rule.arr && c.rule.arr.add_missing).length;
     const ok = await confirmBox(`Build ${counts.draft} drafts?`, `They'll be built one after another in the background${counts.draft > 20 ? ", which can take a while" : ""}. You can keep using the app.${withArr ? ` ${withArr} of them also send missing titles to Radarr/Sonarr.` : ""}`, "Build");
     if (!ok) return;
-    try { await api("POST", "/api/build-drafts", { library: S.lib }); jobSeen = true; watchJob(); }
+    try { await buildApi("POST", "/api/build-drafts", { library: S.lib }); jobSeen = true; watchJob(); }
     catch (e) { toast(e.message, true); }
   };
   $$("[data-drafts]", app).forEach((b) => (b.onclick = buildDrafts));
   watchJob();
   pollProgress();
-  const buildAll = async () => {
-    try { await api("POST", "/api/run-all", { background: true }); jobSeen = true; watchJob(); pollProgress(); }
-    catch (err) { toast(err.message, true); }
-  };
   const closeMenus = () => $$(".menu", app).forEach((m) => m.remove());
   document.onclick = (e) => { if (!e.target.closest(".menu, [data-a=menu]")) closeMenus(); };
   if ($("#wall-more")) $("#wall-more").onclick = (e) => {
@@ -479,7 +570,7 @@ async function viewHome() {
       <button data-m="posters">Change posters</button>
       ${built ? '<button data-m="all">Build all</button>' : ""}
       ${counts.draft ? `<button data-m="drafts">Build ${counts.draft} draft${counts.draft === 1 ? "" : "s"}</button>` : ""}`;
-    const go = { arrange: () => (location.hash = "#/arrange"), posters: postersModal, all: buildAll, drafts: buildDrafts };
+    const go = { arrange: () => (location.hash = "#/arrange"), posters: postersModal, all: buildAllNow, drafts: buildDrafts };
     $$("[data-m]", m).forEach((x) => (x.onclick = () => { closeMenus(); go[x.dataset.m](); }));
     host.appendChild(m);
     $("[data-m]", m).focus();
@@ -494,7 +585,7 @@ async function viewHome() {
         el.dataset.local = "1";
         buildOverlay(el, { pct: 0, step: "Starting" });
         pollProgress();
-        try { const r = await api("POST", `/api/collections/${id}/run`); toast(r.message, r.status === "error"); }
+        try { const r = await buildApi("POST", `/api/collections/${id}/run`); toast(r.message, r.status === "error"); }
         catch (err) { toast(err.message, true); }
         viewHome();
       }
@@ -698,6 +789,8 @@ async function watchJob() {
     return;
   }
   jobSeen = true;
+  activity = { ...activity, building: true, done: j.done, total: j.total, names: Object.values(j.active).map((a) => a.name) };
+  drawServer();  // the same count as the bar below
   const html = `<div class="job-text"><span class="spinner small-spin"></span> Building ${Math.min(j.done + 1, j.total)} of ${j.total}${j.current ? `: <b>${esc(j.current)}</b>` : ""}</div>
     <div class="job-track" role="progressbar" aria-label="Building collections" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${j.pct}"><i style="width:${j.pct}%"></i></div>`;
   if ($("#pack-job")) {  // the starter packs page shows it in its own bar
@@ -1623,7 +1716,8 @@ async function viewEditor(id, params) {
     try {
       if (build) rule.draft = false;
       const body = { rule, build, remove_old: removeOld };
-      const res = row ? await api("PUT", `/api/collections/${row.id}`, body) : await api("POST", "/api/collections", body);
+      const send = body.build ? buildApi : api;
+      const res = await (row ? send("PUT", `/api/collections/${row.id}`, body) : send("POST", "/api/collections", body));
       if (res.result) toast(res.result.message, res.result.status === "error");
       else toast("Saved");
       if (btn.isConnected) location.hash = "#/";  // still on this page
@@ -1880,7 +1974,7 @@ async function viewPacks() {
     chosen.forEach((r) => (r.poster = ps === packDef.style ? clone(packDef) : { style: ps, color: "auto", font: "bold" }));
     e.target.disabled = true; e.target.innerHTML = '<span class="spinner"></span> Adding…';
     try {
-      const r = await api("POST", "/api/collections/bulk", { rules: chosen, build, background: true });
+      const r = await buildApi("POST", "/api/collections/bulk", { rules: chosen, build, background: true });
       if (!r.job) {
         toast(`Added ${r.created} collection${r.created === 1 ? "" : "s"}`);
         if (e.target.isConnected) location.hash = "#/";  // still on this page

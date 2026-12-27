@@ -350,8 +350,40 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True, since:
         return result
 
 
-_in_line: Counter = Counter()  # ids given to run_many that haven't finished yet
+_in_line: Counter = Counter()  # ids given to run_many or run_one that haven't finished yet
 _in_line_lock = threading.Lock()
+_round = {"done": 0, "total": 0}  # since the line was last empty, for "Building 4 of 12"
+
+
+def _join_line(ids: list):
+    with _in_line_lock:
+        if not _in_line:
+            _round.update(done=0, total=0)
+        _in_line.update(ids)
+        _round["total"] += len(ids)
+
+
+def _leave_line(cid):
+    with _in_line_lock:
+        _in_line[cid] -= 1
+        if _in_line[cid] <= 0:
+            del _in_line[cid]
+        _round["done"] += 1
+
+
+def round_status() -> dict:
+    """{"done", "total"} of everything building or waiting; both 0 when nothing is."""
+    with _in_line_lock:
+        return dict(_round) if _in_line else {"done": 0, "total": 0}
+
+
+def run_one(cid: int, backend: Backend) -> dict:
+    """run_collection for a build someone asked for, counted in the top bar."""
+    _join_line([cid])
+    try:
+        return run_collection(cid, backend)
+    finally:
+        _leave_line(cid)
 
 
 def in_progress() -> set[int]:
@@ -379,16 +411,12 @@ def run_many(ids: list, backend: Backend, workers: Optional[int] = None,
         except Exception as e:
             res = {"status": "error", "message": f"{e.__class__.__name__}: {e}"}
         finally:
-            with _in_line_lock:
-                _in_line[cid] -= 1
-                if _in_line[cid] <= 0:
-                    del _in_line[cid]
+            _leave_line(cid)
         if on_done:
             on_done(cid, res)
         return res
 
-    with _in_line_lock:
-        _in_line.update(ids)
+    _join_line(ids)
     if workers <= 1 or len(ids) <= 1:
         return [one(c) for c in ids]
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="build") as pool:

@@ -729,7 +729,7 @@ def create_collection(body: dict = Body(...)):
     if b is not None:
         rules.push_sort_titles(moves, b)
     if body.get("build"):
-        row["result"] = rules.run_collection(row["id"], b)
+        row["result"] = rules.run_one(row["id"], b)
     return db.get_collection(row["id"]) | ({"result": row["result"]} if "result" in row else {})
 
 
@@ -787,7 +787,7 @@ def update_collection(cid: int, body: dict = Body(...)):
         except Exception as e:
             log.warning("Couldn't remove renamed collection: %s", e)
     if body.get("build"):
-        row["result"] = rules.run_collection(cid, backend())
+        row["result"] = rules.run_one(cid, backend())
     return row
 
 
@@ -839,7 +839,7 @@ def collection_poster(cid: int):
 
 @app.post("/api/collections/{cid}/run")
 def run_one(cid: int):
-    return rules.run_collection(cid, backend())
+    return rules.run_one(cid, backend())
 
 
 @app.post("/api/libraries/{lib_key}/order")
@@ -892,6 +892,40 @@ def build_progress():
     """Running builds: {collection id: {pct, step}}."""
     from . import progress
     return progress.snapshot()
+
+
+@app.get("/api/activity")
+def activity():
+    """What the top bar shows. Asked for often, so it doesn't read from Plex unless Plex was down."""
+    from . import progress
+    b = backend(required=False)
+    if b is not None and _plex_away and time.time() - _plex_checked > 30:
+        plex_answers(b)
+    job = batch.status()
+    n = {"done": job["done"], "total": job["total"]} if job["running"] else rules.round_status()
+    names = []
+    for cid in progress.snapshot():
+        row = db.get_collection(int(cid))
+        if row:
+            names.append(row["rule"]["name"])
+    return {"building": job["running"] or n["total"] > 0, **n, "names": names, "down": _plex_away}
+
+
+@app.get("/api/server")
+def server_details():
+    """The panel under the server's name in the top bar."""
+    from . import schedule
+    b = backend()
+    up = plex_answers(b)
+    sizes = b.library_sizes()
+    rows = [r for r in db.list_collections() if not r["rule"].get("draft")]
+    built = [r for r in rows if r["last_run"]]
+    plans = {r["rule"].get("schedule", "daily") for r in rows if r["rule"].get("enabled", True)}
+    coming = [t for t in (schedule.next_slot(p) for p in plans) if t]
+    return {"up": up, "sizes": sizes, "last_build": max((r["last_run"] for r in built), default=None),
+            "problems": sum(r["last_status"] == "error" for r in built),
+            "next_build": min(coming, default=None), "time_zone": schedule.zone_name(),
+            "can_build": any(r["rule"].get("enabled", True) for r in rows)}
 
 
 @app.post("/api/run-all")
@@ -1137,10 +1171,21 @@ _scheduler: Optional[BackgroundScheduler] = None
 
 
 _plex_away = False
+_plex_checked = 0.0
+
+
+def plex_answers(b: Backend) -> bool:
+    """Check whether Plex answers, and note it when that changes."""
+    global _plex_away, _plex_checked
+    away = not b.reachable()
+    _plex_checked = time.time()
+    if away != _plex_away:
+        log.info("Plex isn't answering; scheduled builds wait until it does" if away else "Plex is answering again")
+        _plex_away = away
+    return not away
 
 
 def scheduled_tick():
-    global _plex_away
     b = backend(required=False)
     if b is None:
         return
@@ -1153,10 +1198,7 @@ def scheduled_tick():
     busy = rules.in_progress() | batch.waiting()
     due = [d for d in rules.due_builds() if d[0] not in busy]
     # If Plex is restarting or down, wait: builds stay due and are looked at again in 5 minutes.
-    away = not b.reachable()
-    if away != _plex_away:
-        log.info("Plex isn't answering; scheduled builds wait until it does" if away else "Plex is answering again")
-        _plex_away = away
+    away = not plex_answers(b)
     if not away:
         rules.run_many([cid for cid, send in due if send], b, on_done=done, since=since)
         rules.run_many([cid for cid, send in due if not send], b, on_done=done, send_missing=False, since=since)

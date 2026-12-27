@@ -96,6 +96,9 @@ def next_slot(schedule: str, now: Optional[float] = None) -> Optional[float]:
         ahead = (s["build_day"] - t.weekday()) % 7
         slot = _at(t.date() + timedelta(days=ahead), s["build_time"], tz)
         return (slot if slot > t else _at(slot.date() + timedelta(days=7), s["build_time"], tz)).timestamp()
+    if schedule == "6h":
+        base = _at(t.date(), s["build_time"], tz)
+        return min(x for x in (base + timedelta(hours=6 * k) for k in range(-4, 6)) if x > t).timestamp()
     return None
 
 
