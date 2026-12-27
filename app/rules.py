@@ -331,13 +331,16 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True) -> dic
                             result["message"] += f", {note}"
                     except Exception as e:
                         log.warning("Poster failed: %s", e)
-                        result["message"] += f" (poster failed: {e})"
+                        from .plex_backend import error_text, is_busy, PlexBusy
+                        why = "Plex was too busy" if isinstance(e, PlexBusy) or is_busy(e) else error_text(e)
+                        result["message"] += f" (poster failed: {why})"
                 if rule.get("draft"):
                     rule["draft"] = False
                     db.update_collection(cid, rule)
         except Exception as e:
             log.exception("Run failed")
-            result = {"status": "error", "message": f"{e.__class__.__name__}: {e}"}
+            from .plex_backend import error_text
+            result = {"status": "error", "message": error_text(e)}
         result["message"] = clean(result["message"])  # never keep a key or token in the build history
         db.record_run(cid, result["status"], result["message"], failed=result["status"] == "error" or incomplete)
         return result

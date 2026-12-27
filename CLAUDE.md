@@ -94,4 +94,5 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 - **The Plex token stays on the server.**
 - **Logs blank out secrets.** Add any new secret setting to the Redact filter in `app/logs.py`.
 - **The library cache** is refreshed by quick change checks, plus a full reload every 6 hours. Don't add per-build full library scans, because the library is large.
+- **Plex can't handle overlapping changes.** `PlexSession` sends every change (not reads) one at a time, first come, first served. Wrap new changes made during a build in `_patiently`, which waits and retries when Plex is busy, and add titles with `_add` (50 at a time). `tests/fake_plex.py` is a pretend Plex server that fails the same way.
 - **Plex calls are slow per request.** Move or remove only what changed: see `plan_moves` and `_remove`.

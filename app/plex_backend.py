@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 import urllib.parse
-from typing import Optional
+from typing import Callable, Optional
 
 import requests
-from plexapi.exceptions import BadRequest, NotFound
+from plexapi.exceptions import BadRequest, NotFound, PlexApiException
 from plexapi.server import PlexServer
 
 from . import config, progress
@@ -14,6 +16,68 @@ from .backend import Backend
 from .media import Item, Library, clean_filters, matches
 
 log = logging.getLogger("shelfwise.plex")
+
+ADD_AT_ONCE = 50           # titles per request when filling a collection
+WRITE_TIMEOUT = 120        # seconds to let Plex finish a change
+BUSY_WAITS = (3, 10, 30)   # seconds to wait before trying a change again
+
+
+class PlexBusy(Exception):
+    """Plex kept failing or not answering, even after waiting."""
+
+
+def is_busy(e: Exception) -> bool:
+    """Whether Plex answered with a server error or took too long, so waiting may help."""
+    if isinstance(e, requests.HTTPError):
+        return e.response is not None and e.response.status_code >= 500
+    return isinstance(e, requests.Timeout) or (isinstance(e, BadRequest) and str(e).startswith("(5"))
+
+
+def error_text(e: Exception) -> str:
+    """A build error in plain words, without the long request address Plex errors come with."""
+    if isinstance(e, PlexBusy) or is_busy(e):
+        return "Plex was too busy to finish. What went through is kept, and the next build does the rest."
+    if isinstance(e, requests.ConnectionError):
+        return "Couldn't reach Plex. Check that it's running."
+    if isinstance(e, PlexApiException):
+        return f"Plex answered with an error: {str(e).split(';')[0][:200]}"
+    return f"{e.__class__.__name__}: {e}"
+
+
+class _Turns:
+    """A lock that lets everyone in, in the order they came. With a plain lock, a build moving
+    hundreds of titles could keep the others waiting until it's done."""
+
+    def __init__(self):
+        self._cond = threading.Condition()
+        self._next = self._now = 0
+
+    def __enter__(self):
+        with self._cond:
+            mine = self._next
+            self._next += 1
+            while self._now != mine:
+                self._cond.wait()
+
+    def __exit__(self, *exc):
+        with self._cond:
+            self._now += 1
+            self._cond.notify_all()
+
+
+_turns = _Turns()  # shared by every connection to Plex
+
+
+class PlexSession(requests.Session):
+    """Sends changes to Plex one at a time. Plex can only save one at once, and answers with an error
+    or not at all when a big one has to wait for others. Reading still happens side by side."""
+
+    def request(self, method, url, **kwargs):
+        if method.upper() in ("GET", "HEAD", "OPTIONS"):
+            return super().request(method, url, **kwargs)
+        kwargs["timeout"] = max(kwargs.get("timeout") or 0, WRITE_TIMEOUT)
+        with _turns:
+            return super().request(method, url, **kwargs)
 
 
 def _to_item(p) -> Item:
@@ -134,7 +198,7 @@ class PlexBackend(Backend):
         super().__init__()
         self.url = url.rstrip("/")
         self.token = token
-        self.session = requests.Session()
+        self.session = PlexSession()
         self.server = PlexServer(self.url, token, session=self.session, timeout=timeout)
 
     def server_name(self) -> str:
@@ -302,11 +366,22 @@ class PlexBackend(Backend):
             if not want:
                 return {"status": "empty", "message": "Nothing matched, so no collection was created."}
             progress.report(35, "Adding titles")
-            objs = self._fetch(want)
-            progress.report(50)
-            col = sec.createCollection(title, items=objs)
+            first = self._fetch(want[:ADD_AT_ONCE])
+            half_made: list = []
+
+            def already_there():
+                # Plex can answer with an error and still make it; making it again would leave two
+                half_made[:] = [c for c in [self._collection(lib_key, title)] if c is not None]
+                return bool(half_made)
+
+            col = self._patiently(title, lambda: sec.createCollection(title, items=first), already_there)
+            have = {str(i.ratingKey) for i in first}
+            if half_made:
+                col = half_made[0]
+                have = set(self.collection_keys_for(col))
+            self._add(col, [k for k in want if k not in have])
             progress.report(60)
-            added = len(objs)
+            added = len(want)
             created = True
         else:
             created = False
@@ -316,9 +391,7 @@ class PlexBackend(Backend):
             to_remove = [k for k in have if k not in want_set] if mode == "sync" else []
             if to_add:
                 progress.report(35, "Adding titles")
-                for i in range(0, len(to_add), 200):
-                    col.addItems(self._fetch(to_add[i:i + 200]))
-                    progress.report(0, lo=35, hi=55, done=i + 200, total=len(to_add))
+                self._add(col, to_add)
                 added = len(to_add)
             if to_remove:
                 progress.report(55, "Removing titles")
@@ -327,14 +400,13 @@ class PlexBackend(Backend):
 
         col.reload()
         if rule.get("summary") and col.summary != rule["summary"]:
-            col.editSummary(rule["summary"])
+            self._patiently(title, lambda: col.editSummary(rule["summary"]))
         if rule.get("sort_title") and col.titleSort != rule["sort_title"]:
-            col.editSortTitle(rule["sort_title"])
+            self._patiently(title, lambda: col.editSortTitle(rule["sort_title"]))
         if config.MANAGED_LABEL not in [l.tag for l in col.labels]:
-            col.addLabel(config.MANAGED_LABEL)
+            self._patiently(title, lambda: col.addLabel(config.MANAGED_LABEL))
 
-        if rule.get("sort"):
-            self._set_order(col, want)
+        ordered = self._set_order(col, want) if rule.get("sort") else True
 
         mode = {"default": -1, "hide": 0, "hide_items": 1, "show_items": 2}.get(rule.get("collection_mode") or "")
         if mode is not None and getattr(col, "collectionMode", None) != mode:
@@ -358,8 +430,44 @@ class PlexBackend(Backend):
             n = len(stuck)
             msg += (f", couldn't remove {n} title{'s' if n > 1 else ''} (Plex refused; "
                     f"it may have been replaced or be in Plex's trash: {', '.join(stuck[:5])})")
+        if not ordered:
+            msg += ", couldn't finish the order (the next build does the rest)"
         return {"status": "ok", "message": msg,
                 "added": added, "removed": removed, "total": len(want), "stuck": stuck}
+
+    def _patiently(self, title: str, send: Callable, done: Optional[Callable] = None):
+        """Make a change in Plex. If Plex is busy, wait and try again.
+
+        done: checks whether the change went through after all, so it isn't made twice."""
+        check = False  # don't send again until we could check
+        for wait in (*BUSY_WAITS, None):
+            try:
+                if check and done():
+                    return None
+                check = False
+                return send()
+            except Exception as e:
+                if not is_busy(e):
+                    raise
+                check = done is not None
+                if wait is None:
+                    raise PlexBusy(f"Plex stayed busy while building '{title}'") from e
+                log.warning("Plex was busy while building '%s' (%s); trying again in %d seconds", title,
+                            str(e).split(";")[0][:120], wait)
+            time.sleep(wait)
+
+    def _add(self, col, keys: list[str]):
+        """Add titles in small groups, so other builds get a turn and no single request is huge."""
+        for i in range(0, len(keys), ADD_AT_ONCE):
+            left = self._fetch(keys[i:i + ADD_AT_ONCE])
+
+            def all_in():
+                have = set(self.collection_keys_for(col))
+                left[:] = [o for o in left if str(o.ratingKey) not in have]
+                return not left
+
+            self._patiently(col.title, lambda: col.addItems(left), all_in)
+            progress.report(0, lo=35, hi=55, done=i + ADD_AT_ONCE, total=len(keys))
 
     def _remove(self, col, keys: list[str]) -> tuple[int, list[str]]:
         """Remove titles from a collection. If Plex refuses, retry once per title, then skip
@@ -405,29 +513,34 @@ class PlexBackend(Backend):
                     return f"{i.title} ({i.year})" if getattr(i, "year", None) else i.title
         return f"item {key}"
 
-    def _set_order(self, col, want: list[str]):
-        """Put the collection in the order Shelfwise chose (custom sort).
+    def _set_order(self, col, want: list[str]) -> bool:
+        """Put the collection in the order Shelfwise chose (custom sort). False if it couldn't finish.
 
         Only titles that are out of place are moved, one request each, so even big
         collections usually need few moves after the first build."""
         try:
             if getattr(col, "collectionSort", None) != 2:
-                col.sortUpdate("custom")
+                self._patiently(col.title, lambda: col.sortUpdate("custom"))
             current = self.collection_keys_for(col)
             moves = plan_moves(current, want)
             if not moves:
-                return
+                return True
             log.info("Reordering '%s': moving %d of %d titles", col.title, len(moves), len(want))
             progress.report(62, "Putting titles in order")
             for n, (key, after) in enumerate(moves, 1):
                 params = {"after": after} if after else {}
-                r = self.session.put(f"{self.url}/library/collections/{col.ratingKey}/items/{key}/move",
-                                     params=params, headers={"X-Plex-Token": self.token}, timeout=30)
-                r.raise_for_status()
+                self._patiently(col.title, lambda: self._move(col, key, params))
                 if n % 5 == 0:
                     progress.report(0, lo=62, hi=88, done=n, total=len(moves))
         except Exception as e:
             log.warning("Could not reorder collection '%s': %s", getattr(col, "title", "?"), e)
+            return False
+        return True
+
+    def _move(self, col, key: str, params: dict):
+        r = self.session.put(f"{self.url}/library/collections/{col.ratingKey}/items/{key}/move",
+                             params=params, headers={"X-Plex-Token": self.token}, timeout=30)
+        r.raise_for_status()
 
     def collection_keys_for(self, col) -> list[str]:
         try:
@@ -466,7 +579,7 @@ class PlexBackend(Backend):
         with tempfile.NamedTemporaryFile(suffix=".jpg") as tmp:
             tmp.write(data)
             tmp.flush()
-            col.uploadPoster(filepath=tmp.name)
+            self._patiently(title, lambda: col.uploadPoster(filepath=tmp.name))
         try:
             col.lockPoster()  # so Plex doesn't swap it back
         except Exception:
