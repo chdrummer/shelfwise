@@ -13,6 +13,11 @@
   <WebUI>http://[IP]:[PORT:8765]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/chdrummer/shelfwise/main/unraid/shelfwise.xml</TemplateURL>
   <Changes>
+### 0.5.0 (2026-12-27)
+- Select several collections to build, restyle, reschedule, pause or delete together
+- The logo lights up while anything is building, and your server's name opens a details panel
+- Settings shows whether you have the newest version, with a link to GitHub
+- Fixed: new collections could be built twice in a row
 ### 0.4.1 (2026-12-27)
 - Fixed: building several big collections at once, like a large starter pack, could overwhelm Plex and fail
 - When Plex is busy, Shelfwise waits and tries again, and says so in plain words if it can't finish

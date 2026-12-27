@@ -2,7 +2,7 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
 
-## 0.4.2 (unreleased)
+## 0.5.0 (2026-12-27)
 
 - **Select several collections.** Pick **Select** in the ⋯ menu on the Collections page, or press and hold a poster on a phone. Then build them, give them the same poster style, change their schedule, pause, resume or delete them, all at once. Search first and use Select all to grab a whole group.
   <!-- app: link=#/ label="Go to Collections" icon=list title="Select several collections" text="Choose Select in the ⋯ menu, or press and hold a poster on a phone. Then build, pause, reschedule or delete them together." -->
