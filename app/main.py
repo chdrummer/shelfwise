@@ -948,6 +948,13 @@ def activity():
     return {"building": job["running"] or n["total"] > 0, **n, "names": names, "down": _plex_away}
 
 
+@app.get("/api/update")
+def update_status(again: bool = False):
+    """Whether this is the newest Shelfwise on GitHub. again=true: look now instead of using the last answer."""
+    from . import updates
+    return updates.check(again)
+
+
 @app.get("/api/server")
 def server_details():
     """The panel under the server's name in the top bar."""

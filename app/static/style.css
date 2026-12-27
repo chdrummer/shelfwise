@@ -684,7 +684,20 @@ main { padding-top: 26px; }
 
 /* settings: rows with a thin line, no boxes */
 .settings-wrap { grid-template-columns: 230px minmax(0, 780px); gap: 56px; }
+.settings-side { position: sticky; top: 84px; }
+.settings-side .settings-nav { position: static; }
 .settings-nav { gap: 2px; margin-left: -14px; }
+.about { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--hair); font-size: .85rem; color: var(--muted); }
+.about p { margin: 6px 0 0; overflow-wrap: anywhere; }
+.about > div { display: flex; gap: 18px; margin-bottom: 2px; }
+.about-link { display: inline-flex; align-items: center; gap: 5px; min-height: 32px; padding: 0; background: none; color: #d4d4d8; font-size: .9rem; font-weight: 500; }
+.about-link:hover { background: none; color: var(--text); }
+#up-state { min-height: 24px; }
+#up-state button { min-height: 24px; padding: 0; gap: 8px; background: none; color: var(--muted); font-size: inherit; }
+#up-state button:hover { color: var(--text); }
+#up-state .dot { width: 7px; height: 7px; }
+.up-new { color: var(--accent-soft); font-weight: 600; }
+#up-state small { display: block; margin-top: 3px; }
 .settings-nav a.on { background: var(--soft); color: var(--text); font-weight: 600; }
 .settings-sec { gap: 44px; }
 .settings-sec > .card { background: none; padding: 0; border-radius: 0; margin: 0; }
@@ -708,7 +721,11 @@ main { padding-top: 26px; }
 }
 @media (max-width: 860px) {
   .settings-wrap { grid-template-columns: minmax(0, 1fr); gap: 20px; }
-  .settings-nav { top: 60px; margin: 0 -18px; padding: 6px 18px; }
+  .settings-side { display: contents; }
+  .settings-side .settings-nav { position: sticky; top: 60px; margin: 0 -18px; padding: 6px 18px; }
+  .settings-body { order: 2; min-width: 0; }
+  .about { order: 3; margin-top: 20px; }
+  .about-link { min-height: 44px; }
   .settings-nav a { border: 0; border-radius: 10px; }
 }
 
@@ -732,7 +749,7 @@ main { padding-top: 26px; }
   .server-text { display: none; }
   .sp-name { display: block; margin-bottom: 12px; font-size: 1rem; font-weight: 600; }
   .server-panel { top: 52px; left: 18px; right: auto; width: min(320px, calc(100vw - 36px)); }
-  .settings-nav, .ed-head { top: 0; }
+  .settings-side .settings-nav, .ed-head { top: 0; }
   .lib-titles { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: -18px; padding-right: 18px; gap: 0 18px; }
   .lib-titles::-webkit-scrollbar { display: none; }
   .lib-titles h1, .lib-titles button { font-size: 1.75rem; }

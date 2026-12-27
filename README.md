@@ -108,6 +108,7 @@ services:
 - *Keep in sync* adds and removes items to match the rule. *Only add* never removes anything.
 - Deleting a collection in Shelfwise asks whether to remove it from Plex too.
 - Your Plex token stays on the server (`/config/shelfwise.db`) and is never sent to the browser. Posters are loaded through Shelfwise.
+- Settings shows whether you have the newest version. To find out, Shelfwise asks GitHub when you open Settings or the panel under your server's name. Nothing about you or your library is sent.
 
 ## Kometa import: what's supported
 

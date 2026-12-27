@@ -165,7 +165,7 @@ async function refreshStatus() {
 // ---------------------------------------------------------------------------
 // top bar: the logo lights up while anything builds, and the server's name opens a panel
 // ---------------------------------------------------------------------------
-let activity = {}, actTimer = null, actBusy = false;
+let activity = {}, actTimer = null, actBusy = false, update = {};
 async function pollActivity() {
   clearTimeout(actTimer);
   if (actBusy) { actTimer = setTimeout(pollActivity, 300); return; }
@@ -202,6 +202,8 @@ async function loadServerPanel() {
   try {
     if (!S.libs.length) await loadLibs();
     d = await api("GET", "/api/server");
+    // Mentioned only when there is one. GitHub can be slow to answer, so the panel doesn't wait for it.
+    api("GET", "/api/update").then((u) => { const now = u.state === "behind" && update.state !== "behind"; update = u; if (now && !box.hidden) loadServerPanel(); }).catch(() => {});
   } catch (e) { if (!box.hidden) box.innerHTML = `<p class="small danger" style="margin:0">${esc(e.message)}</p>`; return; }
   if (box.hidden) return;
   const when = (ts) => {
@@ -217,6 +219,7 @@ async function loadServerPanel() {
       ${S.libs.filter((l) => d.sizes[l.key] !== undefined).map((l) => row(esc(l.title), d.sizes[l.key].toLocaleString())).join("")}
       ${row("Last build", d.last_build ? `${when(d.last_build)}${d.problems ? `, <a href="#/settings/activity">${d.problems} problem${d.problems === 1 ? "" : "s"}</a>` : ", all good"}` : "Not yet")}
       ${row("Next build", d.next_build ? when(d.next_build) : "Only by hand")}
+      ${update.state === "behind" ? row(esc(APP()), `<a href="${esc(update.url)}" target="_blank" rel="noopener">Update available</a>`) : ""}
     </dl>
     <p class="sp-now small muted" hidden></p>
     <div class="sp-acts"><button type="button" data-sp="refresh" ${d.up ? "" : "disabled"}>Refresh libraries</button></div>`;
@@ -2454,6 +2457,19 @@ function wireDefaultPoster(settings) {
   };
 }
 
+/* Under the Settings menu: whether this is the newest version on GitHub. Click it to look again. */
+async function showUpdate(again = false) {
+  const box = $("#up-state"); if (!box) return;
+  if (again) box.innerHTML = '<span class="spinner small-spin"></span> Checking…';
+  let u;
+  try { u = await api("GET", `/api/update${again ? "?again=true" : ""}`); } catch { u = { state: "unknown" }; }
+  if (!box.isConnected) return;
+  box.innerHTML = u.state === "behind"
+    ? `<a class="up-new" href="${esc(u.url)}" target="_blank" rel="noopener">Update available${u.latest ? `: ${esc(u.latest)}` : ""}</a><small>In Unraid: Docker › Check for Updates</small>`
+    : `<button type="button" title="Check again">${u.state === "current" ? '<span class="dot"></span>Up to date' : "Couldn't check for updates"}</button>`;
+  const b = $("button", box); if (b) b.onclick = () => showUpdate(true);
+}
+
 async function viewSettings(want) {
   const sec = SETTINGS_SECTIONS.some(([id]) => id === want) ? want : (store.get("sw-settings", "plex"));
   const [settings, runs, cols] = await Promise.all([api("GET", "/api/settings"), api("GET", "/api/runs"),
@@ -2463,7 +2479,12 @@ async function viewSettings(want) {
   app.innerHTML = `
     <div class="page-head"><h1>Settings</h1></div>
     <div class="settings-wrap">
-    <nav class="settings-nav" aria-label="Settings sections">${SETTINGS_SECTIONS.map(([id, label]) => `<a href="#/settings/${id}" data-secbtn="${id}" class="${id === sec ? "on" : ""}" ${id === sec ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
+    <div class="settings-side"><nav class="settings-nav" aria-label="Settings sections">${SETTINGS_SECTIONS.map(([id, label]) => `<a href="#/settings/${id}" data-secbtn="${id}" class="${id === sec ? "on" : ""}" ${id === sec ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
+      <div class="about">
+        <div><button type="button" class="about-link" id="news-open">What's new</button><a class="about-link" href="https://github.com/chdrummer/shelfwise" target="_blank" rel="noopener">GitHub ${svg('<path d="M8 5h11v11M19 5 5 19"/>', 11, 2.4)}<span class="sr-only"> (opens in a new tab)</span></a></div>
+        <p>${esc(APP())} ${esc(st.version || "")}</p>
+        <p id="up-state" aria-live="polite">&nbsp;</p>
+      </div></div>
     <div class="settings-body">
 <section class="settings-sec" data-sec="plex">
     <div class="card"><h3>Plex server</h3>
@@ -2521,7 +2542,7 @@ async function viewSettings(want) {
     <div class="card row" style="gap:14px;flex-wrap:wrap;align-items:center"><div style="flex:1;min-width:240px"><h3 style="margin:0">Logs</h3>
       <p class="small muted" style="margin:2px 0 0">Kept in <code>appdata/${esc(APP().toLowerCase())}/logs</code> (about 5 MB at most, older lines roll off). Keys and tokens are blanked out, so you can attach it to a bug report as it is.</p></div>
       <a class="btn" href="/api/logs" download>Download logs</a></div>
-    <p class="small muted"><button type="button" class="linkish" id="news-open">What's new</button> · ${esc(APP())} ${/^\d+\.\d+\.\d+$/.test(st.version || "") ? `<a href="https://github.com/chdrummer/shelfwise/releases/tag/v${esc(st.version)}" target="_blank" rel="noopener">v${esc(st.version)}</a>` : esc(st.version)} · collections it manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>
+    <p class="small muted">Collections ${esc(APP())} manages carry the “${esc(S.status.label || APP())}” label in Plex · <a href="/api/docs" target="_blank">API</a></p>
 </section><section class="settings-sec" data-sec="backup">
     <div class="card stack"><h3>Backup &amp; restore</h3>
       <p class="small muted" style="margin:0">Save all your collections, their order and your settings to one file. Restore it here or on a new server: libraries are matched by name.</p>
@@ -2559,6 +2580,7 @@ async function viewSettings(want) {
     sel.innerHTML = regs.map((r) => `<option value="${r.code}" ${r.code === (settings.watch_region || "US") ? "selected" : ""}>${esc(r.name)}</option>`).join("");
   }).catch(() => {});
   $("#s-region").onchange = async (e) => { await api("POST", "/api/settings", { watch_region: e.target.value }); toast("Saved"); };
+  showUpdate();
   if ($("#lib-refresh")) $("#lib-refresh").onclick = async (e) => {
     const b = e.target; b.disabled = true; b.innerHTML = '<span class="spinner"></span> Reading your libraries…';
     try { const r = await api("POST", "/api/libraries/refresh"); S.options = {};
