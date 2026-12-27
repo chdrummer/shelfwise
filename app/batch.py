@@ -35,6 +35,12 @@ def start(ids: list, backend, drafts_only: bool = False) -> dict:
     return status()
 
 
+def waiting() -> set[int]:
+    """Collections still waiting in the batch."""
+    with _lock:
+        return {cid for cid, _ in _queue}
+
+
 def status() -> dict:
     snap = progress.snapshot()
     with _lock:

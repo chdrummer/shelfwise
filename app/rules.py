@@ -5,6 +5,7 @@ import logging
 import re
 import threading
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -277,16 +278,19 @@ def _apply_incomplete(rule: dict, res: Resolution, backend: Backend) -> Optional
     return result
 
 
-def run_collection(cid: int, backend: Backend, send_missing: bool = True) -> dict:
+def run_collection(cid: int, backend: Backend, send_missing: bool = True, since: Optional[float] = None) -> dict:
     """Build/update one collection in Plex and record the result.
 
-    send_missing=False: don't send missing titles to Radarr/Sonarr this time."""
+    send_missing=False: don't send missing titles to Radarr/Sonarr this time.
+    since: skip it if something else built it after this time (it may have waited for its turn)."""
     from . import progress
     from .logs import clean
     with _lock_for(cid), progress.building(cid):
         row = db.get_collection(cid)
         if row is None:
             raise RuleError("Collection not found.")
+        if since is not None and (row["last_run"] or 0) > since:
+            return {"status": "skipped", "message": "Already built"}
         incomplete = False
         try:
             rule = normalize(row["rule"])
@@ -346,8 +350,19 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True) -> dic
         return result
 
 
+_in_line: Counter = Counter()  # ids given to run_many that haven't finished yet
+_in_line_lock = threading.Lock()
+
+
+def in_progress() -> set[int]:
+    """Collections being built now, or waiting in line for it."""
+    from . import progress
+    with _in_line_lock:
+        return set(_in_line) | {int(cid) for cid in progress.snapshot()}
+
+
 def run_many(ids: list, backend: Backend, workers: Optional[int] = None,
-             on_start=None, on_done=None, send_missing: bool = True) -> list[dict]:
+             on_start=None, on_done=None, send_missing: bool = True, since: Optional[float] = None) -> list[dict]:
     """Build several collections, a few at a time. Results come back in the order of `ids`."""
     from concurrent.futures import ThreadPoolExecutor
     from . import config
@@ -357,13 +372,23 @@ def run_many(ids: list, backend: Backend, workers: Optional[int] = None,
         if on_start:
             on_start(cid)
         try:
-            res = run_collection(cid, backend) if send_missing else run_collection(cid, backend, send_missing=False)
+            extra = {} if send_missing else {"send_missing": False}
+            if since is not None:
+                extra["since"] = since
+            res = run_collection(cid, backend, **extra)
         except Exception as e:
             res = {"status": "error", "message": f"{e.__class__.__name__}: {e}"}
+        finally:
+            with _in_line_lock:
+                _in_line[cid] -= 1
+                if _in_line[cid] <= 0:
+                    del _in_line[cid]
         if on_done:
             on_done(cid, res)
         return res
 
+    with _in_line_lock:
+        _in_line.update(ids)
     if workers <= 1 or len(ids) <= 1:
         return [one(c) for c in ids]
     with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="build") as pool:

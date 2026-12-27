@@ -1145,16 +1145,21 @@ def scheduled_tick():
     if b is None:
         return
     def done(cid, res):
-        log.info("Scheduled build of #%s: %s", cid, res.get("message"))
-    due = rules.due_builds()
+        if res.get("status") != "skipped":
+            log.info("Scheduled build of #%s: %s", cid, res.get("message"))
+    # Leave out what's being built or waiting for it already: a new collection counts as due until its
+    # first build is done, and would be built twice. `since` does the same for ones built in the meantime.
+    since = time.time()
+    busy = rules.in_progress() | batch.waiting()
+    due = [d for d in rules.due_builds() if d[0] not in busy]
     # If Plex is restarting or down, wait: builds stay due and are looked at again in 5 minutes.
     away = not b.reachable()
     if away != _plex_away:
         log.info("Plex isn't answering; scheduled builds wait until it does" if away else "Plex is answering again")
         _plex_away = away
     if not away:
-        rules.run_many([cid for cid, send in due if send], b, on_done=done)
-        rules.run_many([cid for cid, send in due if not send], b, on_done=done, send_missing=False)
+        rules.run_many([cid for cid, send in due if send], b, on_done=done, since=since)
+        rules.run_many([cid for cid, send in due if not send], b, on_done=done, send_missing=False, since=since)
     from . import franchises
     for lib_key in [] if away else franchises.due(b):
         try:
