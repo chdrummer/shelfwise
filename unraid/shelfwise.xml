@@ -13,6 +13,11 @@
   <WebUI>http://[IP]:[PORT:8765]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/chdrummer/shelfwise/main/unraid/shelfwise.xml</TemplateURL>
   <Changes>
+### 0.4.0 (2026-12-26)
+- A cleaner look on every page, with a new phone layout
+- Titles you delete from Radarr or Sonarr aren't sent again
+- Starter packs show their progress while they build, and Build all runs in the background
+- New collections go to the end of an arranged library instead of the top
 ### 0.3.1 (2026-12-26)
 - Pick the time of day builds run, and failed builds are tried again
 - Build progress on each card, a default poster, Settings in sections, and logs you can download
@@ -37,9 +42,9 @@
   <Requires>A Plex Media Server you can sign in to.</Requires>
   <Icon>https://raw.githubusercontent.com/chdrummer/shelfwise/main/app/static/icon.png</Icon>
   <ExtraParams/>
-  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/collections-v2.png</Screenshot>
-  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/new-collection-v2.png</Screenshot>
-  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/editor-v2.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/collections-v3.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/new-collection-v3.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/editor-v3.png</Screenshot>
   <Description>The easy way to build and manage Plex collections. Sign in with Plex, pick starter packs, preview before building, and import your Kometa config.</Description>
   <Config Name="Web UI port" Target="8765" Default="8765" Mode="tcp" Description="Port for the Shelfwise web interface." Type="Port" Display="always" Required="true" Mask="false">8765</Config>
   <Config Name="Config" Target="/config" Default="/mnt/user/appdata/shelfwise" Mode="rw" Description="Where Shelfwise keeps its settings and collection rules." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/shelfwise</Config>
