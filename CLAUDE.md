@@ -31,7 +31,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 | `app/posters.py`, `app/poster_service.py` | Poster generator and applying posters (including TPDb and MediUX) |
 | `app/schedule.py` | Build time of day, using the container's `TZ` |
 | `app/progress.py` | Build percentage shown in the card spinner (`GET /api/progress`) |
-| `app/batch.py` | Background batch builds for starter packs and drafts (`GET /api/job`) |
+| `app/batch.py` | Background batch builds for starter packs, drafts and Build all (`GET /api/job`) |
 | `app/logs.py` | Rotating log in `/config/logs`, with secrets blanked out |
 | `app/backup.py` | Backup and restore |
 | `app/whatsnew.py` | "What's new" window, read from `CHANGELOG.md` |
@@ -66,7 +66,8 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
   1. Date the version in `CHANGELOG.md`.
   2. Add a `<Changes>` entry to `unraid/shelfwise.xml`.
   3. Update the versions table in `README.md`.
-  4. Give the owner the release text.
+  4. Point the `<Screenshot>` lines in `unraid/shelfwise.xml` at the newest `docs/*-vN.png` files (new look: `-v3`, kept at `-v2` until it's released), then delete the old ones.
+  5. Give the owner the release text.
 
   The owner then publishes at github.com/chdrummer/shelfwise/releases/new: tag `vX.Y.Z` ("Create new tag on publish"), title "Shelfwise X.Y.Z". Afterwards, Claude checks the tag build with `gh`.
 - **Every change** gets a line under the newest "(unreleased)" heading in `CHANGELOG.md`. A hidden `<!-- app: link=… label=… icon=… text=… -->` note makes it a card in the What's new window. Icons are listed in `NEWS_ICONS` in `app.js`.
@@ -87,6 +88,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 
 ## Conventions
 
+- **Keep the UI uncluttered:** thin lines instead of boxes inside boxes, one coral button per page, no badge for the normal state, and options closed until needed. The current look is the "Cleaner layer" at the end of `style.css`.
 - Plain, friendly wording in the UI. No jargon.
 - **API keys are masked** in the UI.
 - **The Plex token stays on the server.**

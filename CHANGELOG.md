@@ -4,6 +4,12 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 
 ## 0.3.2 (unreleased)
 
+- **A cleaner look.** The same style with a lot less clutter, on every page:
+  <!-- app: link=#/ label="See your collections" icon=spark title="A cleaner look" text="Less clutter on every page. Arrange, Change posters and Build all are now under the ⋯ button on the Collections page." -->
+  - Collections: your libraries are the page title, only problems and drafts are marked, and Arrange, Change posters and Build all are in the ⋯ menu. Build all now runs in the background with a progress bar.
+  - Editing: you see only the filters you're using, with "Add a filter" for the rest. Everything else is a short list that shows what each option is set to, and Save stays at the top.
+  - Settings and Arrange: simple rows instead of boxes, and small posters in Arrange.
+  - Phones: posters start near the top, with Collections, New and Settings in a bar at the bottom.
 - **Titles you delete from Radarr or Sonarr stay deleted.** Shelfwise remembers what it has sent or found there, and doesn't send a title again after you remove it. It also skips anything on Radarr's or Sonarr's own exclusion list. To send one again, tick “Also send ones I've deleted” when you press Send in a preview, or use “Forget them” in Settings › Radarr & Sonarr.
   <!-- app: link=#/settings/arr label="See it in Settings" icon=refresh title="Deleted titles stay deleted" text="Titles you delete from Radarr or Sonarr aren't sent again by the next build." -->
 - **Progress on the starter packs page.** When you add and build starter packs, each one shows whether it's waiting, how far along it is, and whether it was built. A bar at the bottom shows the total. The builds run in the background, so you can leave the page or add more while they run.

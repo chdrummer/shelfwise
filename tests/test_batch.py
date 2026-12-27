@@ -68,3 +68,11 @@ def test_deleted_while_waiting_is_skipped(client):
     batch.start([cid], main.backend())
     j = _wait(client)
     assert (j["done"], j["ok"], j["errors"]) == (1, 0, 0)
+
+
+def test_build_all_in_the_background(client):
+    client.post("/api/collections/bulk", json={"rules": [_rule("A"), _rule("B"), _rule("Off", enabled=False)]})
+    assert client.post("/api/run-all", json={"background": True}).json()["total"] == 2
+    j = _wait(client)
+    assert (j["ok"], j["errors"]) == (2, 0)
+    assert len(client.post("/api/run-all").json()) == 2  # without it, waits and returns every result

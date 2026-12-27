@@ -178,12 +178,19 @@ async function route() {
     if (!S.meta) S.meta = await api("GET", "/api/meta");
     if (!S.status.connected && !path.startsWith("/setup")) { location.hash = "#/setup"; return; }
     $("#topbar").hidden = path.startsWith("/setup");
-    const inHome = ["/", "/new", "/packs", "/import", "/arrange"].includes(path) || path.startsWith("/edit");
-    $$("#nav a").forEach((a) => a.classList.toggle("active", a.dataset.route === "home" ? inHome : a.getAttribute("href") === "#" + path));
+    const inHome = ["/", "/new", "/packs", "/import", "/arrange", "/franchises"].includes(path) || path.startsWith("/edit");
+    $$("[data-route]").forEach((a) => {
+      const on = a.dataset.route === "home" ? inHome : path.startsWith("/settings");
+      a.classList.toggle("active", on);
+      if (on) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
+    if (document.body.dataset.page === "home") S.homeY = window.scrollY;  // where to come back to
+    document.body.dataset.page = path.split("/")[1] || "home";
+    if (path !== "/") window.scrollTo(0, 0);
     if (S.status.connected && !S.libs.length) await loadLibs();
     if (!S.newsChecked && S.status.connected && !path.startsWith("/setup")) { S.newsChecked = true; setTimeout(checkWhatsNew, 700); }
     if (path.startsWith("/setup")) return viewSetup(params);
-    if (path === "/") return viewHome();
+    if (path === "/") { await viewHome(); window.scrollTo(0, S.homeY || 0); return; }
     if (path.startsWith("/edit/")) return viewEditor(path.split("/")[2], params);
     if (path === "/new") return viewNew();
     if (path === "/packs") return viewPacks();
@@ -255,7 +262,7 @@ function viewSetup(params) {
     <div class="card" id="setup-libs" style="margin-bottom:22px"></div>
     <div class="row" style="justify-content:center"><a class="btn primary big" href="#/packs">Pick some starter packs</a><a class="btn big" href="#/edit/new">Make my own</a></div>
     <p class="small muted" style="margin-top:20px">Coming from Kometa? <a href="#/import">Import your config</a>. You can change libraries later in Settings.</p></div>`;
-  libraryPicker($("#setup-libs"), { compact: true });
+  libraryPicker($("#setup-libs"));
 }
 
 async function afterConnect() {
@@ -307,6 +314,22 @@ function libTabs(onPick) {
 }
 function wireLibTabs(rerender) {
   $$(".tabs [data-lib]").forEach((b) => (b.onclick = () => { setLib(b.dataset.lib); rerender(); }));
+}
+
+const svg = (d, size = 18, w = 2) => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  dots: (n = 18) => `<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>`,
+  search: () => svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>'),
+  back: () => svg('<path d="m15 5-7 7 7 7"/>', 20),
+  next: () => svg('<path d="m9 6 6 6-6 6"/>', 14, 2.2),
+  pen: () => svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z"/>', 16),
+  x: (n = 16) => svg('<path d="M6 6l12 12M18 6 6 18"/>', n),
+};
+/* The libraries as the page title: the open one is the heading, the others switch to it. */
+function libTitles(prefix = "") {
+  const cur = S.libs.find((l) => l.key === S.lib);
+  return `<div class="lib-titles">${prefix ? `<h1>${prefix} ${esc(cur?.title || "")}</h1>` : ""}${S.libs.map((l) => (l.key === S.lib
+    ? (prefix ? "" : `<h1>${esc(l.title)}</h1>`) : `<button type="button" data-lib="${l.key}">${esc(l.title)}</button>`)).join("")}</div>`;
 }
 
 let homeFilter = "all";
@@ -363,42 +386,45 @@ async function viewHome() {
   const lib = S.libs.find((l) => l.key === S.lib);
   const card = (c) => {
     const r = c.rule, [kind, label] = cardState(c), n = itemCount(c), hue = nameHue(r.name);
-    const meta = r.draft ? (r.sources.length ? "Draft · preview, then build" : "Draft")
-      : kind === "warn" ? esc(c.last_message || "Something went wrong")
-      : label === "Off season" ? `Seasonal · back ${fmtMD(r.season.start)}`
-      : r.season && r.season.enabled ? `${n !== null ? `${n} titles · ` : ""}in season until ${fmtMD(r.season.end)}`
-      : `${n !== null ? `${n} titles · ` : ""}${{ daily: "daily", "6h": "every 6h", weekly: "weekly", manual: "manual" }[r.schedule] || ""}`;
-    return `<article class="wall-card" data-id="${c.id}">
+    const titles = n !== null ? `${n} title${n === 1 ? "" : "s"}` : "";
+    const often = { "6h": "every 6 hours", weekly: "weekly", manual: "manual" }[r.schedule] || "";  // daily goes without saying
+    const meta = r.draft ? "Draft"
+      : kind === "warn" ? esc(label === "Empty" ? "Empty: nothing matches" : c.last_message || "Something went wrong")
+      : label === "Off season" ? `Back ${fmtMD(r.season.start)}`
+      : kind !== "live" ? label
+      : [titles, r.season && r.season.enabled ? `until ${fmtMD(r.season.end)}` : often].filter(Boolean).join(" · ") || "Built";
+    return `<article class="wall-card ${kind}" data-id="${c.id}">
       <button class="wall-art" data-a="edit" aria-label="Open ${esc(r.name)}"
         style="background: radial-gradient(120% 80% at 20% 10%, hsl(${hue} 80% 58%) 0%, transparent 60%), linear-gradient(170deg, hsl(${hue} 75% 52%) 0%, hsl(${(hue + 20) % 360} 70% 10%) 75%)">
-        <span class="wall-fallback"><i></i><span>${esc(r.name)}</span></span>
+        <span class="wall-fallback"><span>${esc(r.name)}</span></span>
         <img alt="" loading="lazy" src="/api/collections/${c.id}/poster?v=${Math.round(c.last_run || 0)}" onerror="this.remove()">
-        <span class="wall-badge ${kind}">${label}</span>
       </button>
       <div class="wall-meta"><div><b title="${esc(r.name)}">${esc(r.name)}</b><small title="${esc(c.last_message || "")}">${meta}</small></div>
-        <button class="more-btn" data-a="menu" aria-label="More actions for ${esc(r.name)}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button></div>
+        <button class="more-btn" data-a="menu" aria-label="More actions for ${esc(r.name)}">${ICON.dots(16)}</button></div>
     </article>`;
   };
-  const filterBtn = (k, label) => `<button class="pill ${homeFilter === k ? "on" : ""}" data-filter="${k}">${label}${k !== "all" && counts[k] ? ` <span class="muted">${counts[k]}</span>` : ""}</button>`;
+  if (homeFilter !== "all" && !counts[homeFilter]) homeFilter = "all";  // the last one was fixed or built
+  const link = (k, label) => (counts[k] ? `<button type="button" class="sub-link ${k} ${homeFilter === k ? "on" : ""}" data-filter="${homeFilter === k ? "all" : k}" aria-pressed="${homeFilter === k}">${label}${homeFilter === k ? ICON.x(12) : ""}</button>` : "");
+  const built = counts.all - counts.draft;
   app.innerHTML = `
     <section class="wall-head">
-      <div><p class="eyebrow">${esc(lib?.title || "")} · ${mine.length} collection${mine.length === 1 ? "" : "s"}</p><h1 style="margin:0">Your shelves</h1></div>
+      ${libTitles()}
       <span class="spacer"></span>
-      <div class="wall-actions">
-        ${mine.length ? '<button id="posters-all">Posters</button>' : ""}
-        ${mine.length > 1 ? '<a class="btn" href="#/arrange">Arrange</a>' : ""}
-        ${counts.all - counts.draft ? '<button id="run-all">Build all</button>' : ""}
-        ${counts.draft ? `<button id="build-drafts">Build ${counts.draft} draft${counts.draft === 1 ? "" : "s"}</button>` : ""}
-        <a class="btn primary" href="#/new">+ New collection</a>
+      <div class="wall-tools">
+        ${mine.length > 1 ? `<button type="button" class="icon-btn q-toggle" id="q-toggle" aria-label="Search" aria-expanded="${!!homeSearch}">${ICON.search()}</button>` : ""}
+        ${mine.length ? `<button type="button" class="icon-btn" id="wall-more" data-a="menu" aria-label="More actions" aria-haspopup="true">${ICON.dots()}</button>` : ""}
       </div>
+      ${mine.length > 1 ? `<label class="wall-search ${homeSearch ? "open" : ""}">${ICON.search()}<input type="search" id="wall-q" placeholder="Search" value="${esc(homeSearch)}" aria-label="Search collections"></label>` : ""}
+      <a class="btn primary wall-new" href="#/new">New collection</a>
     </section>
-    <div class="wall-bar"><div class="wall-filters">
-      ${S.libs.length > 1 ? S.libs.map((l) => `<button class="pill ${l.key === S.lib ? "on" : ""}" data-lib="${l.key}">${esc(l.title)}</button>`).join("") + '<span class="sep"></span>' : ""}
-      ${mine.length ? filterBtn("all", "All") + filterBtn("live", "Live") + (counts.draft ? filterBtn("draft", "Drafts") : "") + (counts.warn ? filterBtn("warn", "Needs attention") : "") : ""}
-    </div>
-    ${mine.length > 1 ? `<div class="wall-tools"><label class="wall-search"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input type="search" id="wall-q" placeholder="Search collections" value="${esc(homeSearch)}" aria-label="Search collections"></label>
-        <label class="wall-sort"><span class="sr-only">Sort by</span><select id="wall-sort" aria-label="Sort collections">${Object.entries(HOME_SORTS).map(([k, l]) => `<option value="${k}" ${homeSort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label></div>` : ""}</div>
+    ${mine.length ? `<div class="wall-sub">
+      <button type="button" class="sub-link" data-filter="all">${mine.length} collection${mine.length === 1 ? "" : "s"}</button>
+      ${link("warn", `<i></i>${counts.warn} need${counts.warn === 1 ? "s" : ""} attention`)}
+      ${link("draft", `${counts.draft} draft${counts.draft === 1 ? "" : "s"}`)}
+      ${homeFilter === "draft" ? `<button type="button" class="sub-link go" data-drafts>Build ${counts.draft === 1 ? "it" : "them all"}</button>` : ""}
+      <span class="spacer"></span>
+      ${mine.length > 1 ? `<label class="wall-sort"><span class="sr-only">Sort by</span><select id="wall-sort" class="quiet">${Object.entries(HOME_SORTS).map(([k, l]) => `<option value="${k}" ${homeSort === k ? "selected" : ""}>${l}</option>`).join("")}</select></label>` : ""}
+    </div>` : ""}
     ${!mine.length ? `<div class="card empty-state"><h2>No collections here yet</h2>
         <p class="muted">The quickest start is a starter pack: decades, genres, studios and more, built from what you actually have.</p>
         <div class="row"><a class="btn primary" href="#/packs">Browse starter packs</a><a class="btn" href="#/edit/new">Make my own</a><a class="btn" href="#/import">Import from Kometa</a></div></div>`
@@ -422,26 +448,42 @@ async function viewHome() {
   }
   $$("[data-lib]", app).forEach((b) => (b.onclick = () => { setLib(b.dataset.lib); homeFilter = "all"; homeSearch = ""; viewHome(); }));
   $$("[data-filter]", app).forEach((b) => (b.onclick = () => { homeFilter = b.dataset.filter; viewHome(); }));
-  if ($("#posters-all")) $("#posters-all").onclick = postersModal;
+  if ($("#q-toggle")) $("#q-toggle").onclick = (e) => {
+    const box = $(".wall-search", app), open = box.classList.toggle("open");
+    e.currentTarget.setAttribute("aria-expanded", open);
+    if (open) $("#wall-q").focus(); else if (homeSearch) { homeSearch = $("#wall-q").value = ""; applySearch(); }
+  };
   if (S.openPosters) { S.openPosters = false; if (mine.length) postersModal(); else toast("No collections in this library yet"); }
-  if ($("#build-drafts")) $("#build-drafts").onclick = async () => {
+  const buildDrafts = async () => {
     const withArr = mine.filter((c) => c.rule.draft && c.rule.arr && c.rule.arr.add_missing).length;
-    const ok = await confirmBox(`Build ${counts.draft} drafts?`, `They'll be built one after another in the background${counts.draft > 20 ? ", which can take a while" : ""}. You can keep using the app.${withArr ? ` ${withArr} of them also send missing titles to Radarr/Sonarr.` : ""}`, "Build them");
+    const ok = await confirmBox(`Build ${counts.draft} drafts?`, `They'll be built one after another in the background${counts.draft > 20 ? ", which can take a while" : ""}. You can keep using the app.${withArr ? ` ${withArr} of them also send missing titles to Radarr/Sonarr.` : ""}`, "Build");
     if (!ok) return;
     try { await api("POST", "/api/build-drafts", { library: S.lib }); jobSeen = true; watchJob(); }
     catch (e) { toast(e.message, true); }
   };
+  $$("[data-drafts]", app).forEach((b) => (b.onclick = buildDrafts));
   watchJob();
   pollProgress();
-  if ($("#run-all")) $("#run-all").onclick = async (e) => {
-    e.target.disabled = true; e.target.innerHTML = '<span class="spinner"></span> Building…';
-    try { const r = await api("POST", "/api/run-all"); const bad = r.filter((x) => x.status === "error").length;
-      toast(bad ? `Built ${r.length - bad}, ${bad} had problems` : `Built ${r.length} collections`, !!bad); }
+  const buildAll = async () => {
+    try { await api("POST", "/api/run-all", { background: true }); jobSeen = true; watchJob(); pollProgress(); }
     catch (err) { toast(err.message, true); }
-    viewHome();
   };
   const closeMenus = () => $$(".menu", app).forEach((m) => m.remove());
   document.onclick = (e) => { if (!e.target.closest(".menu, [data-a=menu]")) closeMenus(); };
+  if ($("#wall-more")) $("#wall-more").onclick = (e) => {
+    const host = $(".wall-tools", app), open = $(".menu", host);
+    closeMenus(); if (open) return;
+    const m = document.createElement("div");
+    m.className = "menu down";
+    m.innerHTML = `${mine.length > 1 ? '<button data-m="arrange">Arrange</button>' : ""}
+      <button data-m="posters">Change posters</button>
+      ${built ? '<button data-m="all">Build all</button>' : ""}
+      ${counts.draft ? `<button data-m="drafts">Build ${counts.draft} draft${counts.draft === 1 ? "" : "s"}</button>` : ""}`;
+    const go = { arrange: () => (location.hash = "#/arrange"), posters: postersModal, all: buildAll, drafts: buildDrafts };
+    $$("[data-m]", m).forEach((x) => (x.onclick = () => { closeMenus(); go[x.dataset.m](); }));
+    host.appendChild(m);
+    $("[data-m]", m).focus();
+  };
   $$(".wall-card").forEach((el) => {
     const id = el.dataset.id;
     const c = S.collections.find((x) => String(x.id) === id);
@@ -502,59 +544,107 @@ async function viewHome() {
 // filter form (used by library sources and the "only keep" filters)
 // ---------------------------------------------------------------------------
 let formSeq = 0;
+const joinList = (v, word = "or") => { const a = [].concat(v || []); return a.length < 2 ? a.join("") : `${a.slice(0, -1).join(", ")} ${word} ${a[a.length - 1]}`; };
+// Every filter: its name, the settings it covers, and how it reads once it's set.
+const FILTERS = [
+  { id: "genres", name: "Genre", keys: ["genres"], text: (f) => joinList(f.genres, f.genre_mode === "all" ? "and" : "or") },
+  { id: "decade", name: "Decade", keys: ["decade"], text: (f) => `${f.decade}s` },
+  { id: "year", name: "Year", keys: ["year_min", "year_max"], text: (f) => (f.year_min && f.year_max ? (f.year_min === f.year_max ? `${f.year_min}` : `${f.year_min} to ${f.year_max}`) : f.year_min ? `${f.year_min} or later` : `${f.year_max} or earlier`) },
+  { id: "min_rating", name: "Rating", keys: ["min_rating"], text: (f) => `${f.min_rating} or higher` },
+  { id: "studio", name: "Studio", keys: ["studio"], text: (f) => joinList(f.studio) },
+  { id: "watch", name: "Watched", keys: ["unwatched", "watched"], text: (f) => (f.unwatched ? "Unwatched only" : "Watched only") },
+  { id: "added_within_days", name: "Added to Plex", keys: ["added_within_days"], text: (f) => `In the last ${f.added_within_days} days` },
+  { id: "content_rating", name: "Content rating", keys: ["content_rating"], text: (f) => joinList(f.content_rating) },
+  { id: "actor", name: "Actor", keys: ["actor"], extra: true, text: (f) => joinList(f.actor) },
+  { id: "director", name: "Director", keys: ["director"], extra: true, text: (f) => joinList(f.director) },
+  { id: "collection", name: "In collection", keys: ["collection"], extra: true, text: (f) => joinList(f.collection) },
+  { id: "path_contains", name: "File path", keys: ["path_contains"], extra: true, text: (f) => joinList(f.path_contains) },
+  { id: "audio_language", name: "Audio", keys: ["audio_language"], extra: true, text: (f) => joinList(f.audio_language) },
+  { id: "title_contains", name: "Title has", keys: ["title_contains"], extra: true, text: (f) => `${f.title_contains}` },
+];
+const filterSet = (d, f) => d.keys.some((k) => (Array.isArray(f[k]) ? f[k].length : f[k]));
+const filterOpen = new WeakMap();  // which filters are open for editing, kept while the form redraws
+
+/* Only the filters in use, each as a chip you can change or remove, plus a way to add another. */
 function filterForm(f, opts, onChange, { compact = false } = {}) {
   const wrap = document.createElement("div");
-  const gm = `gm${++formSeq}`;
-  const genres = opts.genres || [];
-  const ratings = opts.content_ratings || [];
+  if (!filterOpen.has(f)) filterOpen.set(f, { ids: new Set(), adding: false });
+  const ui = filterOpen.get(f);
   const sel = (arr, v) => [].concat(arr || []).map(String).includes(String(v));
-  const watch = f.unwatched ? "unwatched" : f.watched ? "watched" : "";
-  wrap.innerHTML = `
-    <div class="filter-grid">
-      <div class="wide"><span class="small muted">Genres ${genres.length ? "" : opts.loading ? '<span class="spinner small-spin"></span> loading from your library…' : "(none found)"}</span>
-        <div class="chips" data-k="genres">${[].concat(f.genres || []).filter((g) => !genres.some((x) => x.name === g)).map((g) => `<button type="button" class="chip on" data-v="${esc(g)}">${esc(g)}</button>`).join("")}${genres.slice(0, 40).map((g) => `<button type="button" class="chip ${sel(f.genres, g.name) ? "on" : ""}" data-v="${esc(g.name)}">${esc(g.name)}<span class="n">${g.count}</span></button>`).join("")}</div>
-        <div class="row small" style="margin-top:6px"><label class="check"><input type="radio" name="${gm}" value="any" ${f.genre_mode !== "all" ? "checked" : ""}> any of these</label>
-          <label class="check"><input type="radio" name="${gm}" value="all" ${f.genre_mode === "all" ? "checked" : ""}> all of these</label></div></div>
-      <label class="field"><span>Decade</span><select data-k="decade"><option value="">Any</option>${f.decade && !(opts.decades || []).some((d) => String(d.name) === String(f.decade)) ? `<option value="${f.decade}" selected>${f.decade}s</option>` : ""}${(opts.decades || []).map((d) => `<option value="${d.name}" ${String(f.decade) === String(d.name) ? "selected" : ""}>${d.name}s (${d.count})</option>`).join("")}</select></label>
-      <div class="grid2"><label class="field"><span>Year from</span><input type="number" data-k="year_min" value="${esc(f.year_min || "")}" placeholder="1900"></label>
-        <label class="field"><span>to</span><input type="number" data-k="year_max" value="${esc(f.year_max || "")}" placeholder="${new Date().getFullYear()}"></label></div>
-      <label class="field"><span>Studio</span><input type="text" data-k="studio" list="dl-studios" value="${esc([].concat(f.studio || []).join(", "))}" placeholder="e.g. A24"></label>
-      <label class="field"><span>Watched?</span><select data-k="watch"><option value="">Doesn't matter</option><option value="unwatched" ${watch === "unwatched" ? "selected" : ""}>Unwatched only</option><option value="watched" ${watch === "watched" ? "selected" : ""}>Watched only</option></select></label>
-      ${compact ? "" : `<label class="field"><span>Actor</span><input type="text" data-k="actor" value="${esc([].concat(f.actor || []).join(", "))}" placeholder="Name, or several separated by commas"></label>
-      <label class="field"><span>Director</span><input type="text" data-k="director" value="${esc([].concat(f.director || []).join(", "))}"></label>
-      <label class="field"><span>Already in collection</span><input type="text" data-k="collection" list="dl-cols" value="${esc([].concat(f.collection || []).join(", "))}" placeholder="e.g. Popular Movies"></label>
-      <label class="field"><span>File path contains</span><input type="text" data-k="path_contains" value="${esc([].concat(f.path_contains || []).join(", "))}" placeholder="e.g. /mnt/movies-family"></label>
-      <label class="field"><span>Audio language</span><input type="text" data-k="audio_language" value="${esc([].concat(f.audio_language || []).join(", "))}" placeholder="e.g. English"></label>`}
-      <label class="field"><span>Minimum rating (0–10)</span><input type="number" step="0.5" min="0" max="10" data-k="min_rating" value="${esc(f.min_rating || "")}" placeholder="e.g. 7"></label>
-      <label class="field"><span>Added to Plex</span><select data-k="added_within_days"><option value="">Any time</option>${[7, 14, 30, 90, 180, 365].map((d) => `<option value="${d}" ${String(f.added_within_days) === String(d) ? "selected" : ""}>In the last ${d} days</option>`).join("")}</select></label>
-      ${ratings.length ? `<div class="wide"><span class="small muted">Content rating</span><div class="chips" data-k="content_rating">${ratings.map((r) => `<button type="button" class="chip ${sel(f.content_rating, r.name) ? "on" : ""}" data-v="${esc(r.name)}">${esc(r.name)}</button>`).join("")}</div></div>` : ""}
-    </div>
-    <datalist id="dl-cols">${(S.collections || []).map((c) => `<option value="${esc(c.rule.name)}">`).join("")}</datalist>
-    <datalist id="dl-studios">${(opts.studios || []).map((s) => `<option value="${esc(s.name)}">`).join("")}</datalist>`;
-  const list = (v) => v.split(",").map((s) => s.trim()).filter(Boolean);
-  $$(".chips[data-k]", wrap).forEach((box) => {
-    box.addEventListener("click", (e) => {
-      const b = e.target.closest(".chip"); if (!b) return;
-      b.classList.toggle("on");
+  const text = (k, label, ph = "", list = "") => `<input type="text" data-k="${k}" aria-label="${label}" ${list ? `list="${list}"` : ""} value="${esc([].concat(f[k] || []).join(", "))}" placeholder="${ph}">`;
+  const control = {
+    genres: () => {
+      const all = opts.genres || [], gm = `gm${++formSeq}`;
+      return `<div class="flt-wide">${all.length ? "" : `<span class="small muted">${opts.loading ? '<span class="spinner small-spin"></span> Loading from your library…' : "No genres found"}</span>`}
+        <div class="chips" data-k="genres">${[].concat(f.genres || []).filter((g) => !all.some((x) => x.name === g)).map((g) => `<button type="button" class="chip on" data-v="${esc(g)}">${esc(g)}</button>`).join("")}${all.slice(0, 40).map((g) => `<button type="button" class="chip ${sel(f.genres, g.name) ? "on" : ""}" data-v="${esc(g.name)}">${esc(g.name)}<span class="n">${g.count}</span></button>`).join("")}</div>
+        <div class="row small"><label class="check"><input type="radio" name="${gm}" value="any" ${f.genre_mode !== "all" ? "checked" : ""}> any of these</label>
+          <label class="check"><input type="radio" name="${gm}" value="all" ${f.genre_mode === "all" ? "checked" : ""}> all of these</label></div></div>`;
+    },
+    decade: () => `<select data-k="decade" aria-label="Decade"><option value="">Pick one</option>${f.decade && !(opts.decades || []).some((d) => String(d.name) === String(f.decade)) ? `<option value="${f.decade}" selected>${f.decade}s</option>` : ""}${(opts.decades || []).map((d) => `<option value="${d.name}" ${String(f.decade) === String(d.name) ? "selected" : ""}>${d.name}s (${d.count})</option>`).join("")}</select>`,
+    year: () => `<input type="number" data-k="year_min" aria-label="From year" value="${esc(f.year_min || "")}" placeholder="From"><input type="number" data-k="year_max" aria-label="To year" value="${esc(f.year_max || "")}" placeholder="To">`,
+    min_rating: () => `<input type="number" step="0.5" min="0" max="10" data-k="min_rating" aria-label="Lowest rating, 0 to 10" value="${esc(f.min_rating || "")}" placeholder="Lowest, 0 to 10">`,
+    studio: () => text("studio", "Studio", "e.g. A24", "dl-studios"),
+    watch: () => `<select data-k="watch" aria-label="Watched"><option value="">Pick one</option><option value="unwatched" ${f.unwatched ? "selected" : ""}>Unwatched only</option><option value="watched" ${f.watched ? "selected" : ""}>Watched only</option></select>`,
+    added_within_days: () => `<select data-k="added_within_days" aria-label="Added to Plex"><option value="">Any time</option>${[...new Set([7, 14, 30, 90, 180, 365, Number(f.added_within_days) || 7])].sort((a, b) => a - b).map((d) => `<option value="${d}" ${String(f.added_within_days) === String(d) ? "selected" : ""}>In the last ${d} days</option>`).join("")}</select>`,
+    content_rating: () => `<div class="flt-wide"><div class="chips" data-k="content_rating">${[...new Set([...[].concat(f.content_rating || []), ...(opts.content_ratings || []).map((r) => r.name)])].map((r) => `<button type="button" class="chip ${sel(f.content_rating, r) ? "on" : ""}" data-v="${esc(r)}">${esc(r)}</button>`).join("")}</div></div>`,
+    actor: () => text("actor", "Actor", "Name, or several with commas"),
+    director: () => text("director", "Director", "Name, or several with commas"),
+    collection: () => text("collection", "Already in collection", "e.g. Popular Movies", "dl-cols"),
+    path_contains: () => text("path_contains", "File path contains", "e.g. /mnt/movies-family"),
+    audio_language: () => text("audio_language", "Audio language", "e.g. English"),
+    title_contains: () => text("title_contains", "Title contains"),
+  };
+  const toList = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
+
+  function draw(focus) {
+    const rows = FILTERS.filter((d) => filterSet(d, f) || ui.ids.has(d.id));
+    const more = FILTERS.filter((d) => !rows.includes(d) && !(compact && d.extra) && d.id !== "title_contains"
+      && !(d.id === "content_rating" && !opts.loading && !(opts.content_ratings || []).length));
+    const adding = ui.adding || !rows.length;
+    wrap.innerHTML = `<div class="flt">${rows.map((d) => (ui.ids.has(d.id)
+      ? `<div class="flt-row open" data-id="${d.id}"><span class="flt-name">${d.name}</span><div class="flt-edit">${control[d.id]()}<button type="button" class="flt-done" data-done>Done</button></div></div>`
+      : `<div class="flt-row" data-id="${d.id}"><span class="flt-name">${d.name}</span><span class="flt-chip"><button type="button" data-edit aria-label="Change ${d.name}: ${esc(d.text(f))}">${esc(d.text(f))}</button><button type="button" data-clear aria-label="Remove ${d.name}">${ICON.x(13)}</button></span></div>`)).join("")}</div>
+      ${adding ? `<div class="flt-add">${rows.length ? "" : `<p class="small muted">${compact ? "Keep only titles with a certain:" : "Pick what to filter by:"}</p>`}<div class="chips">${more.map((d) => `<button type="button" class="chip" data-new="${d.id}">${d.name}</button>`).join("")}</div></div>`
+        : more.length ? '<button type="button" class="add-link" data-more>+ Add a filter</button>' : ""}
+      <datalist id="dl-cols">${(S.collections || []).map((c) => `<option value="${esc(c.rule.name)}">`).join("")}</datalist>
+      <datalist id="dl-studios">${(opts.studios || []).map((x) => `<option value="${esc(x.name)}">`).join("")}</datalist>`;
+    if (focus) $(focus, wrap)?.focus();
+    $$(".chips[data-k]", wrap).forEach((box) => (box.onclick = (e) => {
+      const c = e.target.closest(".chip"); if (!c) return;
+      c.classList.toggle("on");
       f[box.dataset.k] = $$(".chip.on", box).map((x) => x.dataset.v);
       if (!f[box.dataset.k].length) delete f[box.dataset.k];
       onChange();
+    }));
+    $$("input[type=radio]", wrap).forEach((r) => (r.onchange = () => { f.genre_mode = r.value; onChange(); }));
+    $$("input[data-k], select[data-k]", wrap).forEach((el) => {
+      el.oninput = () => {
+        const k = el.dataset.k, v = el.value.trim();
+        if (k === "watch") { delete f.unwatched; delete f.watched; if (v) f[v] = true; }
+        else if (!v) delete f[k];
+        else if (["studio", "actor", "director", "audio_language", "collection", "path_contains"].includes(k)) f[k] = toList(v);
+        else if (["decade", "year_min", "year_max", "added_within_days"].includes(k)) f[k] = parseInt(v, 10);
+        else if (k === "min_rating") f[k] = parseFloat(v);
+        else f[k] = v;
+        onChange();
+      };
+      el.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); $("[data-done]", el.closest(".flt-row")).click(); } };
     });
-  });
-  $$("input[type=radio]", wrap).forEach((r) => (r.onchange = () => { f.genre_mode = r.value; onChange(); }));
-  $$("[data-k]", wrap).forEach((el) => {
-    if (el.classList.contains("chips")) return;
-    el.addEventListener("input", () => {
-      const k = el.dataset.k, v = el.value.trim();
-      if (k === "watch") { delete f.unwatched; delete f.watched; if (v) f[v] = true; }
-      else if (!v) delete f[k];
-      else if (["studio", "actor", "director", "audio_language", "collection", "path_contains"].includes(k)) f[k] = list(v);
-      else if (["decade", "year_min", "year_max", "added_within_days"].includes(k)) f[k] = parseInt(v, 10);
-      else if (k === "min_rating") f[k] = parseFloat(v);
-      else f[k] = v;
-      onChange();
-    });
-  });
+    const idOf = (b) => b.closest(".flt-row").dataset.id;
+    const edit = (id) => { ui.ids.clear(); ui.ids.add(id); ui.adding = false; draw(`[data-id="${id}"] :is(input, select, .chip)`); };
+    $$("[data-edit]", wrap).forEach((b) => (b.onclick = () => edit(idOf(b))));
+    $$("[data-new]", wrap).forEach((b) => (b.onclick = () => edit(b.dataset.new)));
+    $$("[data-done]", wrap).forEach((b) => (b.onclick = () => { const id = idOf(b); ui.ids.delete(id); draw(`[data-id="${id}"] [data-edit], [data-more], [data-new]`); }));
+    $$("[data-clear]", wrap).forEach((b) => (b.onclick = () => {
+      const d = FILTERS.find((x) => x.id === idOf(b));
+      d.keys.forEach((k) => delete f[k]);
+      if (d.id === "genres") delete f.genre_mode;
+      draw("[data-more], [data-new]"); onChange();
+    }));
+    const add = $("[data-more]", wrap);
+    if (add) add.onclick = () => { ui.adding = true; draw("[data-new]"); };
+  }
+  draw();
   return wrap;
 }
 
@@ -563,19 +653,21 @@ function filterForm(f, opts, onChange, { compact = false } = {}) {
 // ---------------------------------------------------------------------------
 function renderPreview(el, p, rule = null) {
   const added = new Set(p.exists ? p.added_keys : []);
-  const diff = p.exists
-    ? `${p.to_add ? `<span class="badge good">+${p.to_add} new</span>` : ""}${p.to_remove ? `<span class="badge bad">−${p.to_remove} removed</span>` : ""}${!p.to_add && !p.to_remove ? '<span class="badge">no changes</span>' : ""}`
-    : '<span class="badge accent">new collection</span>';
+  const changes = [p.to_add ? `${p.to_add} new` : "", p.to_remove ? `${p.to_remove} removed` : ""].filter(Boolean).join(", ");
+  const diff = !p.exists ? "New collection" : changes ? `${changes} since the last build` : "No changes since the last build";
+  const few = el.id === "pv" ? 15 : 40, all = el.dataset.all || p.items.length <= few + 5;
   el.innerHTML = `
-    <div class="pv-summary"><span class="pv-total">${p.total}</span><span class="muted">items will be in “${esc(p.name)}”</span>${diff}</div>
-    <div class="small muted" style="margin-bottom:10px">${p.sources.map((s) => `${esc(s.label)}: ${s.error ? `<span class="danger">${esc(s.error)}</span>` : `${s.found} in your library${s.missing ? `, ${s.missing} not owned` : ""}`}`).join(" · ")}</div>
+    <div class="pv-summary"><b class="pv-total">${p.total.toLocaleString()} title${p.total === 1 ? "" : "s"}</b><span class="muted">${diff}</span></div>
+    <div class="small muted pv-sources" ${p.sources.length < 2 && !p.sources.some((s) => s.error || s.missing) ? "hidden" : ""}>${p.sources.map((s) => `${esc(s.label)}: ${s.error ? `<span class="danger">${esc(s.error)}</span>` : `${s.found} in your library${s.missing ? `, ${s.missing} not owned` : ""}`}`).join(" · ")}</div>
     ${p.warnings.length ? `<div class="warnings">${p.warnings.map(esc).join("<br>")}</div>` : ""}
-    ${p.total ? `<div class="posters">${p.items.map((i) => `<div class="poster ${added.has(i.key) ? "new" : ""}" title="${esc(i.title)}${i.year ? ` (${i.year})` : ""}">
-        <img class="img" loading="lazy" src="${img(i.thumb)}" alt="" onerror="this.style.visibility='hidden'"><div class="t">${esc(i.title)}${i.year ? ` <span class="muted">${i.year}</span>` : ""}</div></div>`).join("")}</div>`
+    ${p.total ? `<div class="posters">${(all ? p.items : p.items.slice(0, few)).map((i) => `<div class="poster ${added.has(i.key) ? "new" : ""}" title="${esc(i.title)}${i.year ? ` (${i.year})` : ""}">
+        <img class="img" loading="lazy" src="${img(i.thumb)}" alt="" onerror="this.style.visibility='hidden'"><div class="t">${esc(i.title)}</div><div class="y">${i.year || ""}</div></div>`).join("")}</div>${all ? "" : `<button type="button" class="quiet-btn" data-all>Show all ${p.items.length.toLocaleString()}</button>`}`
       : `<div class="pv-placeholder">Nothing matches yet. Try loosening the filters.</div>`}
     ${p.missing_count ? `<details style="margin-top:14px"><summary class="muted">${p.missing_count} titles on the list that you don't have</summary>
       ${rule && arrReady(libService(rule.library)) ? `<button class="send-missing" style="margin:10px 0 4px">Send ${p.missing_count} to ${ARR_NAME[libService(rule.library)]}</button>` : ""}
       <ul class="missing-list">${p.missing.map((m) => `<li>${esc(m.title)}${m.year ? ` (${m.year})` : ""}</li>`).join("")}</ul></details>` : ""}`;
+  const showAll = el.querySelector("button[data-all]");
+  if (showAll) showAll.onclick = () => { el.dataset.all = "1"; renderPreview(el, p, rule); };
   const send = el.querySelector(".send-missing");
   if (send) send.onclick = () => sendMissing(rule, p.missing_count);
 }
@@ -600,7 +692,7 @@ async function watchJob() {
     bar?.remove();
     if (!jobSeen) return;
     jobSeen = false;
-    toast(`Built ${j.ok} collection${j.ok === 1 ? "" : "s"}${j.errors ? `, ${j.errors} had problems (see Settings › Recent builds)` : ""}`, !!j.errors);
+    toast(`Built ${j.ok} collection${j.ok === 1 ? "" : "s"}${j.errors ? `, ${j.errors} had problems (see Settings › Activity & logs)` : ""}`, !!j.errors);
     if (onHome()) viewHome();
     else if ($("#pack-job")) packsProgress(j);
     return;
@@ -836,15 +928,14 @@ async function postersModal() {
 // ---------------------------------------------------------------------------
 // Library picker (which Plex libraries show in the app)
 // ---------------------------------------------------------------------------
-async function libraryPicker(box, { compact = false } = {}) {
+async function libraryPicker(box) {
   const libs = await api("GET", "/api/libraries?all=true");
   box.innerHTML = `<div class="lib-pick">${libs.map((l) => `
     <label class="lib-row ${l.hidden ? "" : "on"}">
       <input type="checkbox" value="${esc(l.key)}" ${l.hidden ? "" : "checked"}>
       <span class="lib-name"><b>${esc(l.title)}</b><small>${l.type === "show" ? "TV shows" : "Movies"}${l.collections ? ` · ${l.collections} collection${l.collections === 1 ? "" : "s"}` : ""}</small></span>
       <span class="switch" aria-hidden="true"></span>
-    </label>`).join("")}</div>
-    ${compact ? "" : '<p class="small muted" style="margin:8px 0 0">Hidden libraries disappear from the app. Collections already built in them stay in Plex and keep updating.</p>'}`;
+    </label>`).join("")}</div>`;
   $$("input", box).forEach((cb) => (cb.onchange = async () => {
     const hidden = $$("input", box).filter((x) => !x.checked).map((x) => x.value);
     try {
@@ -1298,59 +1389,76 @@ async function viewEditor(id, params) {
   let opts = S.options[rule.library] || blankOpts;
   const m = S.meta;
 
+  const opt = (id, name, body) => `<details class="opt" data-opt="${id}"><summary><span class="opt-name">${name}</span><span class="opt-val"></span>${ICON.next()}</summary><div class="opt-body stack">${body}</div></details>`;
   app.innerHTML = `
-    <div class="page-head"><div><a href="#/" class="small">← Collections</a><h1>${row ? "Edit collection" : "New collection"}</h1></div></div>
+    <div class="ed-head">
+      <a class="icon-link" href="#/" aria-label="Back to collections">${ICON.back()}</a>
+      <h1 class="sr-only">${row ? "Edit collection" : "New collection"}</h1>
+      <div class="ed-title"><label class="name-box"><span class="sr-only">Name</span><input type="text" id="f-name" value="${esc(rule.name)}" placeholder="Name it" size="1" autocomplete="off"></label><span class="pen">${ICON.pen()}</span>
+        ${S.libs.length > 1 ? `<label class="in-lib">in <select id="f-lib" class="quiet" aria-label="Library">${S.libs.map((l) => `<option value="${l.key}" ${l.key === rule.library ? "selected" : ""}>${esc(l.title)}</option>`).join("")}</select></label>` : ""}</div>
+      <div class="ed-acts">
+        <button type="button" class="mobile-only" id="jump-pv">Preview <span id="pv-count"></span></button>
+        <button id="save">Save</button>
+        <button class="primary" id="save-build">Save and build</button>
+      </div>
+    </div>
     <div class="editor">
-      <div class="stack" id="form">
-        <div class="card stack">
-          <label class="field"><span>Name</span><input type="text" id="f-name" value="${esc(rule.name)}" placeholder="e.g. 80s Action"></label>
-          ${S.libs.length > 1 ? `<label class="field"><span>Library</span><select id="f-lib">${S.libs.map((l) => `<option value="${l.key}" ${l.key === rule.library ? "selected" : ""}>${esc(l.title)}</option>`).join("")}</select></label>` : ""}
-        </div>
-        <div class="card"><h3>What goes in it</h3><p class="small muted">Items from every source are combined.</p><div id="sources"></div>
-          <div class="add-source">${Object.entries(NEW_SOURCES).map(([k, v]) => `<button type="button" data-add="${k}">+ ${v.label}<small>${v.hint}</small></button>`).join("")}</div></div>
-        <div class="card"><h3>Missing titles</h3><div id="arr-ui"></div></div>
-        <div class="card stack"><h3>Fine-tune</h3>
-          <div class="grid2">
+      <div id="form">
+        <section><h2>What goes in it</h2><div id="sources"></div>
+          <button type="button" class="add-link muted" id="add-open" aria-expanded="${!row}">+ Add a list from TMDB, Trakt, IMDb and more</button>
+          <div class="add-source" id="add-source" ${row ? "hidden" : ""}>${Object.entries(NEW_SOURCES).map(([k, v]) => `<button type="button" data-add="${k}">${v.label}<small>${v.hint}</small></button>`).join("")}</div></section>
+        <section><h2>Options</h2>
+        ${opt("order", "Order and limit", `<div class="grid2">
             <label class="field"><span>Order</span><select id="f-sort">${Object.entries(m.sorts).map(([k, v]) => `<option value="${k}" ${rule.sort === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-            <label class="field"><span>Maximum items</span><input type="number" min="0" id="f-limit" value="${rule.limit || ""}" placeholder="No limit"></label>
+            <label class="field"><span>Maximum titles</span><input type="number" min="0" id="f-limit" value="${rule.limit || ""}" placeholder="No limit"></label>
           </div>
-          <p class="small muted ${rule.sort === "random" ? "" : "hidden"}" id="random-note" style="margin:0">Shuffled again every time it builds, including each scheduled build. With a maximum, a different set of titles is picked each time too. The preview shows one example shuffle.</p>
+          <p class="small muted ${rule.sort === "random" ? "" : "hidden"}" id="random-note" style="margin-bottom:0">Shuffled again every time it builds, including each scheduled build. With a maximum, a different set of titles is picked each time too. The preview shows one example shuffle.</p>`)}
+        ${opt("match", "Also has to match", '<p class="small muted" style="margin:0">Applies to everything above. Handy for lists, like keeping only the comedies on a Trakt list.</p><div id="post-filters"></div>')}
+        ${opt("poster", "Poster", '<div id="poster-ui"></div>')}
+        ${opt("schedule", "Schedule", `<div class="grid2"><label class="field"><span>Rebuild</span><select id="f-sched">${Object.entries(m.schedules).map(([k, v]) => `<option value="${k}" ${rule.schedule === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
           <label class="field"><span>When the source changes</span><select id="f-mode">
-            <option value="sync" ${rule.mode === "sync" ? "selected" : ""}>Keep it in sync (add and remove items)</option>
-            <option value="append" ${rule.mode === "append" ? "selected" : ""}>Only add new items, never remove</option></select></label>
-          <details ${Object.keys(rule.filters).length ? "open" : ""}><summary class="muted">Only keep items that also match… <span class="small">(handy with TMDB/Trakt lists)</span></summary><div id="post-filters" style="margin-top:12px"></div></details>
-        </div>
-        <div class="card stack"><h3>How it shows in Plex</h3>
-          <label class="field"><span>Description</span><input type="text" id="f-summary" value="${esc(rule.summary)}" placeholder="Optional"></label>
-          <label class="field"><span>Sort title (controls where it sits in the list)</span><input type="text" id="f-sorttitle" value="${esc(rule.sort_title)}" placeholder="Optional. Easier: use Arrange on the Collections page"></label>
+            <option value="sync" ${rule.mode === "sync" ? "selected" : ""}>Keep it in sync (add and remove titles)</option>
+            <option value="append" ${rule.mode === "append" ? "selected" : ""}>Only add new titles, never remove</option></select></label></div>
+          <label class="check"><input type="checkbox" id="f-enabled" ${rule.enabled ? "checked" : ""}> Rebuild on its own (untick to pause)</label>
+          <p class="small muted" style="margin-bottom:0">Daily and weekly builds run at the time set in <a href="#/settings/schedule">Settings › Schedule</a>.</p>`)}
+        ${opt("plex", "Where it shows in Plex", `<div><span class="small muted">Show on</span><div class="row" style="margin-top:4px">
+            ${[["library", "Library recommended"], ["home", "My Home"], ["shared", "Friends' Home"]].map(([k, l]) => `
+              <label class="check"><input type="checkbox" data-vis="${k}" ${rule.visibility[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
+            <p class="small muted" style="margin:4px 0 0">Leave all unticked to keep Plex's current setting.</p></div>
           <label class="field"><span>In the library</span><select id="f-cmode">
             ${[["", "Leave Plex's setting"], ["default", "Library default"], ["hide", "Hide the collection (show its titles)"], ["hide_items", "Show the collection instead of its titles"], ["show_items", "Show the collection and its titles"]]
               .map(([k, v]) => `<option value="${k}" ${(rule.collection_mode || "") === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-          <div><span class="small muted">Show on</span><div class="row" style="margin-top:4px">
-            ${[["library", "Library recommended"], ["home", "My Home"], ["shared", "Friends' Home"]].map(([k, l]) => `
-              <label class="check"><input type="checkbox" data-vis="${k}" ${rule.visibility[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
-            <p class="small muted" style="margin-top:4px">Leave all unticked to keep Plex's current setting.</p></div>
-        </div>
-        <div class="card" id="poster-card"><h3>Poster</h3><div id="poster-ui"></div></div>
-        <div class="card stack"><h3>Keep it updated</h3>
-          <div class="grid2"><label class="field"><span>Rebuild</span><select id="f-sched">${Object.entries(m.schedules).map(([k, v]) => `<option value="${k}" ${rule.schedule === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
-          <label class="check" style="align-self:end;padding-bottom:9px"><input type="checkbox" id="f-enabled" ${rule.enabled ? "checked" : ""}> Enabled</label></div>
-          <p class="small muted" style="margin:0">Daily and weekly builds run at the time set in <a href="#/settings/schedule">Settings › Schedule</a>.</p>
-          <div class="season-ed" id="season-ui"></div>
-        </div>
-        <div class="sticky-actions row end">
-          <button class="ghost mobile-only" id="jump-pv">Preview <span id="pv-count"></span></button>
-          <span class="spacer mobile-only"></span>
-          <a class="btn ghost" href="#/">Cancel</a>
-          <button id="save">Save</button>
-          <button class="primary" id="save-build">Save and build</button>
-        </div>
+          <label class="field"><span>Description</span><input type="text" id="f-summary" value="${esc(rule.summary)}" placeholder="Optional"></label>
+          <label class="field"><span>Sort title (controls where it sits in the list)</span><input type="text" id="f-sorttitle" value="${esc(rule.sort_title)}" placeholder="Optional. Easier: use Arrange"></label>`)}
+        ${opt("season", "Season", '<div id="season-ui"></div>')}
+        ${opt("arr", "Send missing titles", '<div id="arr-ui"></div>')}
+        </section>
       </div>
-      <div class="preview-pane card">
-        <div class="row" style="margin-bottom:10px"><h3 style="margin:0">Preview</h3><span class="spacer"></span><label class="check small"><input type="checkbox" id="auto" checked> Auto</label><button id="pv-btn">Refresh</button></div>
+      <section class="preview-pane">
+        <div class="pv-tools"><h2>Preview</h2><span class="spacer"></span><label class="check small muted"><input type="checkbox" id="auto" checked> Auto</label><button type="button" class="quiet-btn" id="pv-btn">Refresh</button></div>
         <div id="pv"><div class="pv-placeholder">Your preview shows up here, so you can check it before anything is built.</div></div>
-      </div>
+      </section>
     </div>`;
+
+  // What each option is set to, shown on its closed row.
+  const optText = {
+    order: () => `${m.sorts[rule.sort] || rule.sort}, ${rule.limit ? `up to ${rule.limit}` : "no limit"}`,
+    match: () => FILTERS.filter((d) => filterSet(d, rule.filters)).map((d) => d.text(rule.filters)).join(", ") || "Nothing extra",
+    poster: () => m.poster_styles[rule.poster.style] || rule.poster.style,
+    schedule: () => (rule.enabled ? (m.schedules[rule.schedule] || rule.schedule) + (rule.mode === "append" ? ", only adds" : "") : "Paused"),
+    plex: () => [["library", "Library"], ["home", "My Home"], ["shared", "Friends' Home"]].filter(([k]) => rule.visibility[k]).map(([, l]) => l).join(", ") || "Plex's setting",
+    season: () => (rule.season?.enabled && rule.season.start ? `${fmtMD(rule.season.start)} to ${fmtMD(rule.season.end)}` : "All year"),
+    arr: () => (!arrReady(libService(rule.library)) ? "Not connected" : rule.arr?.add_missing ? `Up to ${rule.arr.max || 10} per build` : "Off"),
+  };
+  const syncOpts = () => {
+    $$(".opt", app).forEach((el) => ($(".opt-val", el).textContent = optText[el.dataset.opt]()));
+    const send = $('[data-opt="arr"] .opt-name'); if (send) send.textContent = `Send missing titles to ${ARR_NAME[libService(rule.library)]}`;
+  };
+  ["input", "change", "click"].forEach((ev) => $("#form").addEventListener(ev, () => setTimeout(syncOpts)));
+  const nameBox = $(".name-box");
+  const sizeName = () => (nameBox.dataset.v = $("#f-name").value || $("#f-name").placeholder);
+  sizeName();
+  $("#add-open").onclick = (e) => { const box = $("#add-source"); box.hidden = !box.hidden; e.currentTarget.setAttribute("aria-expanded", !box.hidden); };
 
   let seq = 0;
   async function runPreview() {
@@ -1378,7 +1486,7 @@ async function viewEditor(id, params) {
     rule.sources.forEach((s, i) => {
       const el = document.createElement("div");
       el.className = "source";
-      el.innerHTML = `<div class="source-head"><b>${esc(NEW_SOURCES[s.type]?.label || s.type)}</b>${rule.sources.length > 1 ? `<button class="ghost small danger" data-rm>Remove</button>` : ""}</div><div class="body"></div>`;
+      el.innerHTML = `<div class="source-head"><b>${esc(NEW_SOURCES[s.type]?.label || s.type)}</b>${rule.sources.length > 1 ? `<button type="button" class="icon-link" data-rm aria-label="Remove ${esc(NEW_SOURCES[s.type]?.label || s.type)}">${ICON.x()}</button>` : ""}</div><div class="body"></div>`;
       const body = $(".body", el);
       if (s.type === "plex") {
         s.filters = s.filters || {};
@@ -1469,9 +1577,10 @@ async function viewEditor(id, params) {
     if (untouched && b.dataset.add !== "plex") rule.sources = [];
     rule.sources.push(NEW_SOURCES[b.dataset.add].make());
     if (b.dataset.add !== "plex" && rule.sort === "title") { rule.sort = "source"; $("#f-sort").value = "source"; }
+    if (row) { $("#add-source").hidden = true; $("#add-open").setAttribute("aria-expanded", "false"); }
     renderSources(); changed();
   }));
-  $("#f-name").oninput = (e) => { rule.name = e.target.value; };
+  $("#f-name").oninput = (e) => { rule.name = e.target.value; sizeName(); };
   $("#f-name").onchange = changed;
   if ($("#f-lib")) $("#f-lib").onchange = async (e) => {
     rule.library = e.target.value; opts = S.options[rule.library] || blankOpts;
@@ -1497,6 +1606,7 @@ async function viewEditor(id, params) {
   $("#pv-btn").onclick = runPreview;
   posterChanged = posterEditor($("#poster-ui"), rule, () => rule);
   arrEditor($("#arr-ui"), rule);
+  syncOpts();
   $("#jump-pv").onclick = () => $(".preview-pane").scrollIntoView({ behavior: "smooth" });
 
   async function save(build) {
@@ -1645,25 +1755,28 @@ async function viewFranchises() {
 async function viewArrange() {
   S.collections = await api("GET", "/api/collections");
   let list = S.collections.filter((c) => c.rule.library === S.lib).sort(byPlexOrder);
-  const libName = S.libs.find((l) => l.key === S.lib)?.title || "";
   let dirty = false;
   app.innerHTML = `
-    <div class="page-head"><div><a href="#/" class="small">← Collections</a><h1>Arrange</h1>
-      <p class="muted" style="margin:0">Drag collections into the order you want them in ${esc(libName)}. Other Plex collections stay below these, A–Z.</p></div></div>
-    ${libTabs()}
-    <ol class="arrange" id="arrange"></ol>
-    <div class="bottom-bar"><span class="muted small" id="ar-state">Drag the handle, or use the arrows.</span><span class="spacer"></span>
-      <button id="ar-az">Sort A–Z</button><a class="btn ghost" href="#/">Cancel</a><button class="primary" id="ar-save" disabled>Save order</button></div>`;
-  wireLibTabs(viewArrange);
+    <div class="ed-head">
+      <a class="icon-link" href="#/" aria-label="Back to collections">${ICON.back()}</a>
+      ${libTitles("Arrange")}
+      <span class="spacer"></span>
+      <div class="ed-acts"><button type="button" class="quiet-btn" id="ar-az">Sort A–Z</button><button class="primary" id="ar-save" disabled>Save order</button></div>
+    </div>
+    <p class="muted" style="margin:0 0 14px"><span id="ar-state">Drag to reorder.</span> Other Plex collections stay below these, A–Z.</p>
+    <ol class="arrange" id="arrange"></ol>`;
+  $$(".lib-titles [data-lib]").forEach((b) => (b.onclick = () => { setLib(b.dataset.lib); viewArrange(); }));
   const box = $("#arrange");
-  const markDirty = () => { dirty = true; $("#ar-save").disabled = false; $("#ar-state").textContent = "Not saved yet"; };
+  const markDirty = () => { dirty = true; $("#ar-save").disabled = false; $("#ar-state").textContent = "Not saved yet."; };
   function draw() {
     box.innerHTML = list.map((c, i) => `<li class="ar-row" data-id="${c.id}">
-      <span class="ar-handle" title="Drag to move" aria-hidden="true">⠿</span>
+      <span class="ar-handle" title="Drag to move" aria-hidden="true"><svg width="14" height="20" viewBox="0 0 14 20" fill="currentColor"><circle cx="4" cy="4" r="1.6"/><circle cx="10" cy="4" r="1.6"/><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="4" cy="16" r="1.6"/><circle cx="10" cy="16" r="1.6"/></svg></span>
       <span class="ar-num">${i + 1}</span>
-      <span class="ar-name">${esc(c.rule.name)} ${c.rule.draft ? '<span class="badge accent">draft</span>' : ""}</span>
-      <button class="ghost ar-btn" data-mv="-1" ${i === 0 ? "disabled" : ""} aria-label="Move up">↑</button>
-      <button class="ghost ar-btn" data-mv="1" ${i === list.length - 1 ? "disabled" : ""} aria-label="Move down">↓</button></li>`).join("");
+      <span class="ar-art" style="background:linear-gradient(180deg,hsl(${nameHue(c.rule.name)} 70% 48%),hsl(${(nameHue(c.rule.name) + 20) % 360} 60% 14%))"><img alt="" loading="lazy" draggable="false" src="/api/collections/${c.id}/poster?v=${Math.round(c.last_run || 0)}" onerror="this.remove()"></span>
+      <span class="ar-name">${esc(c.rule.name)}</span>
+      <span class="ar-mv"><button type="button" class="icon-link" data-mv="-1" ${i === 0 ? "disabled" : ""} aria-label="Move ${esc(c.rule.name)} up">${svg('<path d="M12 19V5M6 11l6-6 6 6"/>', 16, 2.2)}</button>
+      <button type="button" class="icon-link" data-mv="1" ${i === list.length - 1 ? "disabled" : ""} aria-label="Move ${esc(c.rule.name)} down">${svg('<path d="M12 5v14M6 13l6 6 6-6"/>', 16, 2.2)}</button></span>
+      <span class="ar-count">${c.rule.draft ? "Draft" : itemCount(c) !== null ? `${itemCount(c)} titles` : ""}</span></li>`).join("");
   }
   draw();
   box.addEventListener("click", (e) => {
@@ -1686,7 +1799,7 @@ async function viewArrange() {
       const rows = $$(".ar-row", box).filter((r) => r !== row);
       const after = rows.find((r) => { const rc = r.getBoundingClientRect(); return ev.clientY < rc.top + rc.height / 2; });
       if (after) box.insertBefore(row, after); else box.appendChild(row);
-      if (ev.clientY < 80) window.scrollBy(0, -12);
+      if (ev.clientY < 150) window.scrollBy(0, -12);
       if (ev.clientY > window.innerHeight - 90) window.scrollBy(0, 12);
     };
     const up = () => {
@@ -2060,15 +2173,9 @@ async function traktSignIn() {
 }
 
 const SETTINGS_SECTIONS = [
-  ["plex", "Plex & libraries", '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>'],
-  ["posters", "Posters", '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="m5 16 4-4 3 3 3-3 4 4"/>'],
-  ["schedule", "Schedule", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'],
-  ["lists", "List services", '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>'],
-  ["arr", "Radarr & Sonarr", '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>'],
-  ["backup", "Backup & import", '<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/>'],
-  ["activity", "Activity & logs", '<path d="M3 12h4l3-8 4 16 3-8h4"/>'],
+  ["plex", "Plex & libraries"], ["posters", "Posters"], ["schedule", "Schedule"], ["lists", "List services"],
+  ["arr", "Radarr & Sonarr"], ["backup", "Backup & import"], ["activity", "Activity & logs"],
 ];
-const navIcon = (paths) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 
 function wireSchedule(sch) {
   const tz = sch.time_zone;
@@ -2128,16 +2235,15 @@ async function viewSettings(want) {
   app.innerHTML = `
     <div class="page-head"><h1>Settings</h1></div>
     <div class="settings-wrap">
-    <nav class="settings-nav" aria-label="Settings sections">${SETTINGS_SECTIONS.map(([id, label, ic]) => `<a href="#/settings/${id}" data-secbtn="${id}" class="${id === sec ? "on" : ""}" ${id === sec ? 'aria-current="page"' : ""}>${navIcon(ic)}<span>${label}</span></a>`).join("")}</nav>
+    <nav class="settings-nav" aria-label="Settings sections">${SETTINGS_SECTIONS.map(([id, label]) => `<a href="#/settings/${id}" data-secbtn="${id}" class="${id === sec ? "on" : ""}" ${id === sec ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>
     <div class="settings-body">
 <section class="settings-sec" data-sec="plex">
-    <div class="card stack"><h3>Plex</h3>
-      <p>${st.connected ? `Connected to <b>${esc(st.server_name)}</b>${st.demo ? " (demo data)" : ` at <code>${esc(st.server_url)}</code>`}.` : `<span class="danger">${esc(st.error || "Not connected")}</span>`}</p>
-      <div class="row"><button id="reconnect">${st.demo ? "Connect a real server" : "Connect a different server"}</button><button class="ghost danger" id="disconnect">Disconnect</button></div>
+    <div class="card"><h3>Plex server</h3>
+      <div class="set-row"><div><b>${st.connected ? esc(st.server_name) : "Not connected"}</b><small>${st.connected ? (st.demo ? "Demo data" : `Connected at ${esc(st.server_url)}`) : `<span class="danger">${esc(st.error || "Sign in to Plex to start")}</span>`}</small></div>
+        <button id="reconnect">${st.demo ? "Connect a real server" : "Change server"}</button><button class="quiet-btn danger" id="disconnect">Disconnect</button></div>
     </div>
-    <div class="card stack"><h3>Libraries</h3><p class="small muted" style="margin:0">Pick which Plex libraries ${esc(APP())} shows.</p><div id="lib-picker"></div>
-      ${st.connected ? `<div class="row" style="gap:12px;flex-wrap:wrap;align-items:center"><button type="button" id="lib-refresh">Refresh libraries</button>
-        <span class="small muted">${esc(APP())} keeps up with Plex on its own. Use this if something you just changed in Plex (like marking a movie unwatched) isn't showing yet.</span></div>` : ""}</div>
+    <div class="card"><h3>Libraries</h3><p class="small muted" style="margin:0">Turn off any you don't want to see here. Collections already in Plex keep updating.</p><div id="lib-picker"></div>
+      ${st.connected ? `<div class="set-row last"><div><b>Refresh now</b><small>Only needed if a change you just made in Plex isn't showing yet.</small></div><button type="button" id="lib-refresh">Refresh libraries</button></div>` : ""}</div>
 </section><section class="settings-sec" data-sec="posters">
     <div class="card stack"><h3>Default poster</h3>
       <p class="small muted" style="margin:0">New collections start with this look: ones you make, starter packs and Kometa imports. You can still change it on any collection. Automatic franchises keep their own setting.</p>

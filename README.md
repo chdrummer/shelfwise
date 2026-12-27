@@ -28,11 +28,11 @@
 - **Keeps itself up to date.** Each collection rebuilds every 6 hours, daily, weekly or only when you click Build, at the time of day you choose.
 - **Unraid-first.** One container, one port, one appdata folder, PUID/PGID 99/100 by default.
 
-![Collections page](docs/collections-v2.png)
+![Collections page](docs/collections-v3.png)
 
 | Start a collection | Live preview while you edit | On your phone |
 | --- | --- | --- |
-| ![New collection](docs/new-collection-v2.png) | ![Editor with preview](docs/editor-v2.png) | ![Phone](docs/mobile-v2.png) |
+| ![New collection](docs/new-collection-v3.png) | ![Editor with preview](docs/editor-v3.png) | ![Phone](docs/mobile-v3.png) |
 
 ## Sources
 

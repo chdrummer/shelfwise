@@ -12,13 +12,18 @@
 <body>
 <header class="topbar" id="topbar" hidden>
   <a class="brand" href="#/"><img src="/static/icon.svg" alt=""><span id="brand-name">shelfwise<b>.</b></span></a>
-  <nav id="nav">
+  <nav id="nav" aria-label="Main menu">
     <a href="#/" data-route="home">Collections</a>
     <a href="#/settings" data-route="settings">Settings</a>
   </nav>
   <span class="server" id="server-pill"></span>
 </header>
 <main id="app"><div class="loading">Loading…</div></main>
+<nav class="tabbar" aria-label="Main">
+  <a href="#/" data-route="home"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="6.5" height="16" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="16" rx="1.5"/></svg>Collections</a>
+  <a href="#/new" class="tab-new" aria-label="New collection"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></a>
+  <a href="#/settings" data-route="settings"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>Settings</a>
+</nav>
 <div id="modal" class="modal" hidden><div class="modal-card"><button class="modal-x" aria-label="Close">×</button><div id="modal-body"></div></div></div>
 <div id="toasts"></div>
 <script src="/static/app.js"></script>

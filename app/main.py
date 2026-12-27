@@ -895,9 +895,12 @@ def build_progress():
 
 
 @app.post("/api/run-all")
-def run_all():
+def run_all(body: dict = Body(default={})):
+    """Build every collection. background=true returns right away (poll /api/job)."""
     b = backend()
     rows = [r for r in db.list_collections() if r["rule"].get("enabled", True) and not r["rule"].get("draft")]
+    if body.get("background"):
+        return batch.start([r["id"] for r in rows], b)
     results = rules.run_many([r["id"] for r in rows], b)
     return [{"id": r["id"], "name": r["rule"]["name"], **res} for r, res in zip(rows, results)]
 
