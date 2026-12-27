@@ -12,7 +12,7 @@ _lock = threading.Lock()
 _queue: list[tuple[int, bool]] = []  # (collection id, only build if it's still a draft)
 _active: dict[int, str] = {}         # building right now: id -> name
 _results: dict[int, dict] = {}
-_job: dict = {"running": False, "done": 0, "total": 0, "ok": 0, "errors": 0, "finished": None}
+_job: dict = {"running": False, "done": 0, "total": 0, "ok": 0, "errors": 0, "held": 0, "finished": None}
 
 
 def start(ids: list, backend, drafts_only: bool = False) -> dict:
@@ -22,7 +22,7 @@ def start(ids: list, backend, drafts_only: bool = False) -> dict:
             _queue.clear()
             _active.clear()
             _results.clear()
-            _job.update(done=0, total=0, ok=0, errors=0, finished=None)
+            _job.update(done=0, total=0, ok=0, errors=0, held=0, finished=None)
         waiting = {cid for cid, _ in _queue} | set(_active)
         new = [(cid, drafts_only) for cid in dict.fromkeys(ids) if cid not in waiting]
         _queue.extend(new)
@@ -67,7 +67,7 @@ def _finished(cid, res):
     with _lock:
         _active.pop(cid, None)
         _results[cid] = {"status": res.get("status"), "message": res.get("message", "")}
-        _job["errors" if res.get("status") == "error" else "ok"] += 1
+        _job[{"error": "errors", "held": "held"}.get(res.get("status"), "ok")] += 1
         _job["done"] += 1
 
 

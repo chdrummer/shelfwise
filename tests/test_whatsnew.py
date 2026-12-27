@@ -89,3 +89,22 @@ def test_dev_builds_never_pop_up(client, monkeypatch):
     client.post("/api/whatsnew/seen")
     assert db.get_setting("whatsnew_seen") == "0.1.0"
     assert client.get("/api/whatsnew?all=1").json()["versions"][0]["version"] == "0.4.0"
+
+
+def test_a_new_install_has_no_news_once_plex_is_connected(client, monkeypatch):
+    monkeypatch.setattr(config, "VERSION", "0.4.0")
+    conn = db.get_setting("connection")
+    db.set_setting("whatsnew_seen", None)
+    db.set_setting("connection", None)
+    whatsnew.first_start()  # the container starts before anyone has signed in
+    db.set_setting("connection", conn or {"mode": "demo"})
+    assert client.get("/api/whatsnew").json()["show"] is False
+    # someone updating is already connected when it starts, so they still get the news
+    db.set_setting("whatsnew_seen", None)
+    whatsnew.first_start()
+    assert client.get("/api/whatsnew").json()["show"] is True
+
+
+def test_the_unraid_template_leaves_the_time_zone_to_unraid():
+    xml = open("unraid/shelfwise.xml").read()
+    assert 'Target="TZ"' not in xml and "America/New_York" not in xml

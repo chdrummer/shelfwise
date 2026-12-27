@@ -2,6 +2,14 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
 
+## 0.5.1 (unreleased)
+
+- **Shelfwise asks before changing a collection it didn't make.** If Plex already has one with the same name, from Kometa or made by hand, you choose whether to take it over or leave it alone. Before, it was changed without asking. The original is saved first, and **Restore original** in the collection's ⋯ menu puts it back. Scheduled builds never take one over, and Plex smart collections are always left alone.
+  <!-- app: link=#/ label="Go to Collections" icon=backup title="Asks before taking over" text="If Plex already has a collection with the same name, Shelfwise asks first and saves the original, so you can restore it." -->
+- **Fixed: the preview said "since the last build"** for collections Shelfwise had never built.
+- **Fixed: new installs on Unraid were set to New York time.** Shelfwise now uses your server's own time zone. If you installed it before this and builds run at the wrong hour, edit the Shelfwise template and change **TZ** under the advanced settings, or remove it.
+- **Fixed: new installs showed "Updated to…"** and the news window on the first visit.
+
 ## 0.5.0 (2026-12-27)
 
 - **Select several collections.** Pick **Select** in the ⋯ menu on the Collections page, or press and hold a poster on a phone. Then build them, give them the same poster style, change their schedule, pause, resume or delete them, all at once. Search first and use Select all to grab a whole group.

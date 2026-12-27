@@ -36,6 +36,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 | `POST /api/collections/selected` | One action for several collections (build, schedule, pause, resume, delete); the page side is "selecting several" in `app.js` |
 | `app/logs.py` | Rotating log in `/config/logs`, with secrets blanked out |
 | `app/backup.py` | Backup and restore |
+| `app/originals.py` | Collections in Plex that Shelfwise didn't make: a build stops ("held") unless the user allowed it, the original is saved in `/config/originals`, and `rules.put_back` restores it. Rule fields `built_as` and `take_over`; the page side is `askTakeOver` in `app.js`, called before every build someone starts |
 | `app/updates.py` | "Up to date" check against GitHub: the latest release, or the newest `main` build for `dev-` versions (`GET /api/update`) |
 | `app/whatsnew.py` | "What's new" window, read from `CHANGELOG.md` |
 | `unraid/shelfwise.xml` | Unraid template |

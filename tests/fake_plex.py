@@ -67,8 +67,8 @@ class FakePlex:
         c = self.cols[cid]
         labels = "".join(f"<Label tag={quoteattr(x)}/>" for x in c["labels"])
         return (f'<Directory ratingKey="{cid}" key="/library/collections/{cid}/children" type="collection" '
-                f'title={quoteattr(c["title"])} titleSort={quoteattr(c["sort"])} subtype="movie" smart="0" '
-                f'collectionSort="{c["mode"]}" summary="" childCount="{len(c["keys"])}" librarySectionID="1">{labels}'
+                f'title={quoteattr(c["title"])} titleSort={quoteattr(c["sort"])} subtype="movie" smart="{c.get("smart", 0)}" '
+                f'collectionSort="{c["mode"]}" summary={quoteattr(c.get("summary", ""))} childCount="{len(c["keys"])}" librarySectionID="1">{labels}'
                 f'<Preferences><Setting id="collectionSort" type="int" default="0" value="{c["mode"]}" '
                 f'enumValues="0:Release date|1:Alphabetical|2:Custom"/></Preferences></Directory>')
 
@@ -116,10 +116,15 @@ class FakePlex:
                 import json
                 return 200, json.dumps({"MediaContainer": {"Metadata": [{"ratingKey": k} for k in c["keys"]]}})
             return 200, self._wrap("".join(self._video(k) for k in c["keys"]), len(c["keys"]))
+        if path.startswith("/hubs/sections/1/manage"):
+            cid = int(q.get("metadataItemId") or path.rsplit(".", 1)[-1])
+            home = self.cols[cid].get("home", 0)
+            return 200, self._wrap(f'<Hub identifier="custom.collection.1.{cid}" title="x" promotedToRecommended="0" '
+                                   f'promotedToOwnHome="{home}" promotedToSharedHome="0"/>')
         if path.startswith("/library/sections/1/"):
             if q.get("type") == "18" or path.endswith("/collections"):
                 t = q.get("title") or q.get("title=")
-                hit = [cid for cid, c in self.cols.items() if t is None or c["title"] == t]
+                hit = [cid for cid, c in self.cols.items() if t is None or c["title"].lower() == t.lower()]
                 return 200, self._wrap("".join(self._col(c) for c in hit), len(hit))
         return 404, f"Not Found {path}"
 
@@ -156,11 +161,19 @@ class FakePlex:
             else:
                 return save(keys)
             return 200, self._wrap("", 0)
+        hub = re.search(r"/hubs/sections/1/manage/custom\.collection\.1\.(\d+)", path)
+        if hub:
+            self.cols[int(hub[1])]["home"] = int(q["promotedToOwnHome"])
+            return 200, self._wrap("", 0)
         cid = q.get("id") or (re.search(r"/library/(?:collections|metadata)/(\d+)", path) or [None, None])[1]
         if cid and int(cid) in self.cols:
             c = self.cols[int(cid)]
             if "titleSort.value" in q:
                 c["sort"] = q["titleSort.value"]
+            if "summary.value" in q:
+                c["summary"] = q["summary.value"]
+            gone = q.get("label[].tag.tag-", "").split(",")
+            c["labels"] = [x for x in c["labels"] if x not in gone]
             mode = q.get("collectionSort") or q.get("prefs[collectionSort]")
             if mode:
                 c["mode"] = int(mode)

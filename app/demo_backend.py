@@ -66,6 +66,7 @@ class DemoBackend(Backend):
         self._sort_titles: dict = {}
         self._posters: dict = {}
         self._visibility: dict = {}
+        self._not_ours: set = set()  # made outside Shelfwise
 
     def server_name(self) -> str:
         return "Demo Server"
@@ -166,6 +167,25 @@ class DemoBackend(Backend):
                  "has_poster": (lk, t) in self._posters,
                  "visibility": self._visibility.get((lk, t), {})}
                 for (lk, t), v in self._collections.items() if lk == str(lib_key)]
+
+    def foreign(self, lib_key, names):
+        names = {n.lower(): n for n in names}
+        return [{"name": names[t.lower()], "count": len(self._collections[(lk, t)]), "smart": False}
+                for lk, t in sorted(self._not_ours)
+                if lk == str(lib_key) and t.lower() in names and (lk, t) in self._collections]
+
+    def copy_of(self, lib_key, title):
+        k = (str(lib_key), title)
+        self._not_ours.discard(k)
+        return {"title": title, "keys": list(self._collections[k])}, self._posters.get(k)
+
+    def put_back(self, lib_key, data, poster):
+        k = (str(lib_key), data["title"])
+        self._collections[k] = list(data["keys"])
+        self._not_ours.add(k)
+        if poster:
+            self._posters[k] = poster
+        return len(data["keys"])
 
     def external_sample(self, lib_key: str, source: dict) -> list[dict]:
         """Pretend list from TMDB/Trakt/MDBList: some owned titles, some missing."""

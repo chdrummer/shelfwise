@@ -14,7 +14,7 @@
 
 > [!WARNING]
 > **Shelfwise is in early development. Use it at your own risk.** Things may change or break between updates.
-> Building a collection takes over any Plex collection with the same name in that library, including ones Kometa made. Back up your Plex database before your first big build, and keep a backup of your collections (Settings → Backup & restore).
+> If Plex already has a collection with the same name (from Kometa, for example), Shelfwise asks before changing it and saves the original so you can restore it. Still, back up your Plex database before your first big build, and keep a backup of your collections (Settings → Backup & restore).
 
 ## What it does
 
@@ -128,6 +128,7 @@ You can combine several sources in one collection (they're merged), then narrow 
 ## How it treats your Plex server
 
 - Collections Shelfwise builds get the label **Shelfwise**, so you can always tell them apart.
+- A collection it didn't make is never changed without asking. If you take one over, the original is saved in `appdata/shelfwise/originals`, and **Restore original** in its ⋯ menu puts it back.
 - *Keep in sync* adds and removes items to match the rule. *Only add* never removes anything.
 - Deleting a collection in Shelfwise asks whether to remove it from Plex too.
 - Your Plex token stays on the server (`/config/shelfwise.db`) and is never sent to the browser. Posters are loaded through Shelfwise.

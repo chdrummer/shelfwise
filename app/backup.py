@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
-from . import arr_memory, config, db, franchises, poster_service, rules, schedule
+from . import arr_memory, config, db, franchises, originals, poster_service, rules, schedule
 from .backend import Backend
 
 KIND = "shelfwise-backup"
@@ -169,6 +169,7 @@ def restore(data: dict, backend: Optional[Backend], mode: str = "merge", with_se
         for row in db.list_collections():
             db.delete_collection(row["id"])
             poster_service.forget(row["id"])
+            originals.forget(row["id"])
 
     have = {(c["rule"]["library"], c["rule"]["name"].lower()) for c in db.list_collections()}
     added, skipped, rows = [], [], []
@@ -192,6 +193,8 @@ def restore(data: dict, backend: Optional[Backend], mode: str = "merge", with_se
             continue
         # Restored collections arrive as drafts: preview, then "Build drafts".
         rule["draft"] = True
+        rule.pop("built_as", None)  # that was about the server the backup came from
+        rule.pop("take_over", None)
         rows.append(db.add_collection(rule))
         have.add((lib, rule["name"].lower()))
         added.append(rule["name"])

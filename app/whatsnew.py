@@ -113,6 +113,13 @@ def released(entry: dict) -> bool:
     return "unreleased" not in entry.get("date", "").lower()
 
 
+def first_start():
+    """At startup: a brand-new install has no news to catch up on. This has to happen before Plex is
+    connected; afterwards it looks the same as someone updating from before this window existed."""
+    if current() and not db.get_setting("whatsnew_seen") and not db.get_setting("connection") and not db.list_collections():
+        mark_seen()
+
+
 def pending() -> dict:
     """What to show now: versions newer than the last one seen, up to the running one."""
     cur = current()

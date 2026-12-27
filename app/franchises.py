@@ -232,8 +232,10 @@ def make_rule(lib_key: str, f: dict, s: dict) -> dict:
             "draft": not s["build"], "auto": {"kind": "franchise", "id": f["id"]}}
 
 
-def apply(backend, lib_key: str, progress=None) -> dict:
-    """Scan and add collections for new franchises. Returns a summary."""
+def apply(backend, lib_key: str, progress=None, take_over: bool = False) -> dict:
+    """Scan and add collections for new franchises. Returns a summary.
+
+    take_over: also use names that are already in Plex, made by something else. Otherwise those stay drafts."""
     s = settings(lib_key)
     groups = found(backend, lib_key, progress)
     have_ids = set()
@@ -250,7 +252,7 @@ def apply(backend, lib_key: str, progress=None) -> dict:
     for f in groups:
         if f["owned"] < s["min_items"] or f["id"] in have_ids or f["id"] in excluded:
             continue
-        rule = rules.normalize(make_rule(lib_key, f, s))
+        rule = rules.normalize({**make_rule(lib_key, f, s), "take_over": take_over})
         if rule["name"].lower() in names:
             skipped.append(rule["name"])
             continue
@@ -261,14 +263,15 @@ def apply(backend, lib_key: str, progress=None) -> dict:
         added.append(row["id"])
     if added:
         rules.push_sort_titles(rules.place_new_last(lib_key, added), backend)
+    held = 0
     if added and s["build"]:
-        rules.run_many(added, backend)
+        held = sum(r.get("status") == "held" for r in rules.run_many(added, backend))
     s_all = db.get_setting("franchises") or {}
     cur = {**DEFAULTS, **(s_all.get(str(lib_key)) or {})}
     cur.update(last_scan=time.time(), last_found=sum(1 for f in groups if f["owned"] >= s["min_items"]))
     s_all[str(lib_key)] = cur
     db.set_setting("franchises", s_all)
-    return {"added": len(added), "skipped": skipped,
+    return {"added": len(added), "held": held, "skipped": skipped,
             "franchises": sum(1 for f in groups if f["owned"] >= s["min_items"])}
 
 
@@ -297,7 +300,7 @@ def preview(backend, lib_key: str, progress=None) -> dict:
     return {"franchises": rows, "movies_checked": len([1 for i in backend.all_items(lib_key) if i.tmdb])}
 
 
-def start_job(backend, lib_key: str, do_apply: bool = True) -> dict:
+def start_job(backend, lib_key: str, do_apply: bool = True, take_over: bool = False) -> dict:
     with _lock:
         if _job.get("running"):
             return dict(_job)
@@ -310,7 +313,7 @@ def start_job(backend, lib_key: str, do_apply: bool = True) -> dict:
 
     def run():
         try:
-            _job["result"] = (apply if do_apply else preview)(backend, lib_key, progress)
+            _job["result"] = apply(backend, lib_key, progress, take_over) if do_apply else preview(backend, lib_key, progress)
         except Exception as e:
             _job["error"] = external.friendly_error(e)
             log.warning("Franchise scan failed: %s", e)

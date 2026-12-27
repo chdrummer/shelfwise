@@ -9,7 +9,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Optional
 
-from . import db
+from . import db, originals
 from .backend import Backend
 from .media import SORTS, Item, clean_filters, matches, sort_items
 from .sources import external
@@ -93,6 +93,13 @@ def normalize(rule: dict) -> dict:
         r["auto"] = {"kind": str(auto["kind"]), "id": str(auto["id"])}  # made by an automatic group
     else:
         r.pop("auto", None)
+    here = originals.spot(r)
+    if r.get("built_as") != here:  # never built, or renamed since
+        r.pop("built_as", None)
+    if r.get("take_over") in (True, here):
+        r["take_over"] = here
+    else:
+        r.pop("take_over", None)
     return r
 
 
@@ -220,6 +227,7 @@ def preview(rule: dict, backend: Backend, settings: dict) -> dict:
         "warnings": res.warnings,
         "sources": res.sources,
         "exists": existing is not None,
+        "theirs": existing is not None and originals.someone_elses(rule, backend) is not None,
         "existing_count": len(existing) if existing is not None else 0,
         "to_add": len(to_add),
         "to_remove": len(to_remove),
@@ -295,8 +303,12 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True, since:
         try:
             rule = normalize(row["rule"])
             from . import seasons
-            if not seasons.in_season(rule["season"]):
-                result = _off_season(rule, backend)
+            on = seasons.in_season(rule["season"])
+            stop, note = originals.check(cid, rule, backend, making=on)
+            if stop or not on:
+                result = stop or _off_season(rule, backend)
+                if note:
+                    result["message"] += f", {note}"
                 db.record_run(cid, result["status"], result["message"])
                 return result
             if rule["season"]["enabled"] and rule["season"]["pin"]:
@@ -314,6 +326,10 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True, since:
                 result = kept or backend.apply(rule["library"], rule["name"], res.items, rule)
                 if res.warnings and not kept:
                     result["message"] += " (warnings: " + "; ".join(res.warnings) + ")"
+                if result.get("status") == "empty":
+                    originals.not_made(cid)
+                if note:
+                    result["message"] += f", {note}"
                 progress.report(90)
                 if send_missing and result.get("status") == "ok" and rule["arr"]["add_missing"] and res.missing:
                     progress.report(90, "Sending to Radarr/Sonarr")
@@ -339,8 +355,7 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True, since:
                         why = "Plex was too busy" if isinstance(e, PlexBusy) or is_busy(e) else error_text(e)
                         result["message"] += f" (poster failed: {why})"
                 if rule.get("draft"):
-                    rule["draft"] = False
-                    db.update_collection(cid, rule)
+                    originals.no_draft(cid)
         except Exception as e:
             log.exception("Run failed")
             from .plex_backend import error_text
@@ -348,6 +363,24 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True, since:
         result["message"] = clean(result["message"])  # never keep a key or token in the build history
         db.record_run(cid, result["status"], result["message"], failed=result["status"] == "error" or incomplete)
         return result
+
+
+def put_back(cid: int, backend: Backend) -> dict:
+    """Undo a take-over: Plex gets the original again, and ours becomes a draft."""
+    with _lock_for(cid):
+        saved = originals.load(cid)
+        if not db.get_collection(cid) or not saved:
+            raise RuleError("There's no saved original for this collection.")
+        data, poster = saved
+        n = backend.put_back(data["library"], data, poster)
+        from . import poster_service
+        poster_service.forget(cid)
+        originals.gave_back(cid)
+        lost = len(data["keys"]) - n
+        message = f"Restored the original “{data['title']}” with {n} title{'' if n == 1 else 's'}" + (
+            f" ({lost} no longer in your library)" if lost else "")
+        db.record_run(cid, "ok", message)
+        return {"status": "ok", "message": message}
 
 
 _in_line: Counter = Counter()  # ids given to run_many or run_one that haven't finished yet
@@ -560,8 +593,19 @@ def due_collections(now: Optional[float] = None) -> list[int]:
     return [cid for cid, _ in due_builds(now)]
 
 
+def mark_built_before():
+    """Once: collections that older versions built are ours, whatever labels they have now."""
+    if db.get_setting("built_as_added"):
+        return
+    for row in db.list_collections():
+        if row["last_run"] and not row["rule"].get("draft"):
+            db.update_collection(row["id"], {**row["rule"], "built_as": originals.spot(row["rule"])})
+    db.set_setting("built_as_added", 1)
+
+
 def upgrade_saved_rules() -> int:
     """One-time changes to collections made by older versions. Returns how many changed."""
+    mark_built_before()
     if db.get_setting("rules_upgraded"):
         return 0
     n = 0

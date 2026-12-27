@@ -20,7 +20,7 @@ from .sources import external
 from .sources import imdb as imdb_source
 
 from . import schedule as schedule_mod
-from . import batch, config, db, kometa_import, plex_auth, poster_service, posters, rules, seasons, starter_packs
+from . import batch, config, db, kometa_import, originals, plex_auth, poster_service, posters, rules, seasons, starter_packs
 from .backend import Backend
 from .demo_backend import DemoBackend
 from .media import FILTER_KEYS, SORTS
@@ -430,7 +430,8 @@ def franchise_scan(lib_key: str, body: dict = Body(default={})):
         raise HTTPException(400, "Franchise collections are for movie libraries.")
     if not (db.get_setting("tmdb_key") or b.demo):
         raise HTTPException(400, "Franchise collections need a TMDB API key (Settings → List services).")
-    return franchises.start_job(b, lib_key, do_apply=bool(body.get("apply", False)))
+    return franchises.start_job(b, lib_key, do_apply=bool(body.get("apply", False)),
+                                take_over=bool(body.get("take_over")))
 
 
 @app.post("/api/franchises/{lib_key}/include/{fid}")
@@ -706,7 +707,21 @@ def image(path: str):
 # ---------------------------------------------------------------------------
 @app.get("/api/collections")
 def list_collections():
-    return db.list_collections()
+    saved = originals.saved_ids()
+    return [{**row, "original": row["id"] in saved} for row in db.list_collections()]
+
+
+@app.post("/api/in-plex")
+def already_in_plex(body: dict = Body(...)):
+    """Which of these (rules, or ids) have the name of a collection in Plex that Shelfwise didn't make."""
+    wanted = [r for r in body.get("rules") or [] if isinstance(r, dict) and r.get("library") and r.get("name")]
+    wanted += [row["rule"] for row in (db.get_collection(i) for i in _ids(body.get("ids"))) if row]
+    return {"collections": originals.find(wanted, backend())}
+
+
+@app.post("/api/collections/{cid}/put-back")
+def put_back_original(cid: int):
+    return rules.put_back(cid, backend())
 
 
 def _with_default_poster(r: dict) -> dict:
@@ -783,7 +798,8 @@ def update_collection(cid: int, body: dict = Body(...)):
     row = db.update_collection(cid, rule)
     if renamed and body.get("remove_old"):
         try:
-            backend().delete_collection(old["rule"]["library"], old["rule"]["name"])
+            if not originals.someone_elses(old["rule"], backend()):
+                backend().delete_collection(old["rule"]["library"], old["rule"]["name"])
         except Exception as e:
             log.warning("Couldn't remove renamed collection: %s", e)
     if body.get("build"):
@@ -801,7 +817,10 @@ def change_selected(body: dict = Body(...)):
     if not rows:
         raise HTTPException(400, "Pick at least one collection.")
     if action == "build":
-        return {"changed": len(rows), "failed": [], "job": batch.start([r["id"] for r in rows], backend())}
+        b = backend()
+        if body.get("take_over"):
+            originals.allow([r["id"] for r in rows])
+        return {"changed": len(rows), "failed": [], "job": batch.start([r["id"] for r in rows], b)}
     if action == "delete":
         failed = []
         if body.get("remove_from_plex"):
@@ -834,10 +853,11 @@ def delete_collection(cid: int, remove_from_plex: bool = False):
     if not row:
         raise HTTPException(404, "Not found.")
     removed = False
-    if remove_from_plex:
+    if remove_from_plex and not originals.someone_elses(row["rule"], backend()):
         removed = backend().delete_collection(row["rule"]["library"], row["rule"]["name"])
     db.delete_collection(cid)
     poster_service.forget(cid)
+    originals.forget(cid)
     from . import franchises
     franchises.forgot(row["rule"])
     return {"ok": True, "removed_from_plex": removed}
@@ -875,8 +895,11 @@ def collection_poster(cid: int):
 
 
 @app.post("/api/collections/{cid}/run")
-def run_one(cid: int):
-    return rules.run_one(cid, backend())
+def run_one(cid: int, take_over: bool = False):
+    b = backend()
+    if take_over:
+        originals.allow([cid])
+    return rules.run_one(cid, b)
 
 
 @app.post("/api/libraries/{lib_key}/order")
@@ -916,7 +939,10 @@ def build_drafts(body: dict = Body(default={})):
            if c["rule"].get("draft") and (not lib or c["rule"]["library"] == lib)]
     if not ids:
         raise HTTPException(400, "There are no drafts to build.")
-    return batch.start(ids, backend(), drafts_only=True)
+    b = backend()
+    if body.get("take_over"):
+        originals.allow(ids)
+    return batch.start(ids, b, drafts_only=True)
 
 
 @app.get("/api/job")
@@ -1265,6 +1291,8 @@ def scheduled_tick():
 def startup():
     global _scheduler
     db.connect()
+    from . import whatsnew
+    whatsnew.first_start()
     rules.upgrade_saved_rules()
     from . import arr_memory
     arr_memory.learn_from_log()

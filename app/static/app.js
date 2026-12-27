@@ -68,6 +68,33 @@ function confirmBox(title, text, okLabel = "Confirm", extraHtml = "") {
   });
 }
 
+/* Before building: some names may belong to collections in Plex that Shelfwise didn't make.
+   Asks what to do. Returns null to stop, or { take_over, leave }: leave holds the names to skip. */
+async function askTakeOver(what, total = 1) {
+  const found = (await api("POST", "/api/in-plex", what)).collections;
+  if (!found.length) return { take_over: false, leave: new Set() };
+  const can = found.filter((c) => !c.smart), smart = found.filter((c) => c.smart);
+  const names = (l) => l.slice(0, 6).map((c) => `“${esc(c.name)}”`).join(", ") + (l.length > 6 ? ` and ${l.length - 6} more` : "");
+  const one = found.length === 1, rest = total > found.length, app_ = esc(APP());
+  const them = can.length === 1 ? "it" : "them", their = can.length === 1 ? "its" : "their";
+  const smartNote = smart.length ? `<p class="muted">${names(smart)} ${smart.length === 1 ? "is a smart collection" : "are smart collections"} in Plex, which ${app_} can't change${total > 1 ? `, so ${smart.length === 1 ? "it's" : "they're"} skipped` : ". Pick another name for yours"}.</p>` : "";
+  return new Promise((resolve) => {
+    modal(`<h2>${one ? `${names(found)} is already in Plex` : `${found.length} of these are already in Plex`}</h2>
+      ${can.length ? `<p class="muted">${app_} didn't make ${one ? `it (${found[0].count} title${found[0].count === 1 ? "" : "s"})` : `${names(can)}`}. If ${app_} takes ${them} over, ${their} titles, order and poster change to match what you set up here. Your files aren't touched.</p>
+      <p class="muted">The original${can.length === 1 ? " is" : "s are"} saved first. To go back, choose <b>Restore original</b> in the collection's ⋯ menu.</p>
+      <p class="muted">If Kometa still makes ${them}, turn ${them} off there too, or both will keep changing ${them}.</p>` : ""}${smartNote}
+      <div class="row end" style="margin-top:18px"><button data-t="no">Cancel</button>
+        ${rest ? `<button data-t="leave">${can.length ? `Leave ${them} alone` : "Continue without"}</button>` : ""}
+        ${can.length ? `<button class="primary" data-t="take">Take ${them} over</button>` : ""}</div>`, (el) => {
+      const done = (v) => () => { closeModal(); resolve(v); };
+      const low = (l) => new Set(l.map((c) => c.name.toLowerCase()));
+      $('[data-t="no"]', el).onclick = done(null);
+      if (rest) $('[data-t="leave"]', el).onclick = done({ take_over: false, leave: low(found) });
+      if (can.length) $('[data-t="take"]', el).onclick = done({ take_over: true, leave: low(smart) });
+    });
+  });
+}
+
 // Key field with a Test button (TMDB / Trakt).
 function keyField(id, service, label, value = "", placeholder = "") {
   return `<div class="field"><span class="small muted" style="display:block;margin-bottom:4px">${label}</span>
@@ -520,7 +547,11 @@ function wirePicking() {
     } catch (e) { toast(e.message, true); }
   };
   const go = {
-    build: () => send({ action: "build" }, () => { jobSeen = true; stopPicking(); watchJob(); pollProgress(); }),
+    build: async () => {
+      let ask;
+      try { ask = await askTakeOver({ ids: [...picked] }, picked.size); } catch (e) { return toast(e.message, true); }
+      if (ask && picked) send({ action: "build", take_over: ask.take_over }, () => { jobSeen = true; stopPicking(); watchJob(); pollProgress(); });
+    },
     poster: () => postersModal([...picked]),
     schedule: () => {
       const now = new Set(chosen().map((c) => c.rule.schedule)), same = now.size === 1 ? [...now][0] : "";
@@ -607,7 +638,7 @@ async function viewHome() {
     const r = c.rule, [kind, label] = cardState(c), n = itemCount(c), hue = nameHue(r.name);
     const titles = n !== null ? `${n} title${n === 1 ? "" : "s"}` : "";
     const often = { "6h": "every 6 hours", weekly: "weekly", manual: "manual" }[r.schedule] || "";  // daily goes without saying
-    const meta = r.draft ? "Draft"
+    const meta = r.draft ? (c.last_status === "held" ? "Draft · already in Plex" : "Draft")
       : kind === "warn" ? esc(label === "Empty" ? "Empty: nothing matches" : c.last_message || "Something went wrong")
       : label === "Off season" ? `Back ${fmtMD(r.season.start)}`
       : kind !== "live" ? label
@@ -687,7 +718,11 @@ async function viewHome() {
     const withArr = mine.filter((c) => c.rule.draft && c.rule.arr && c.rule.arr.add_missing).length;
     const ok = await confirmBox(`Build ${counts.draft} drafts?`, `They'll be built one after another in the background${counts.draft > 20 ? ", which can take a while" : ""}. You can keep using the app.${withArr ? ` ${withArr} of them also send missing titles to Radarr/Sonarr.` : ""}`, "Build");
     if (!ok) return;
-    try { await buildApi("POST", "/api/build-drafts", { library: S.lib }); jobSeen = true; watchJob(); }
+    try {
+      const ask = await askTakeOver({ ids: mine.filter((c) => c.rule.draft).map((c) => c.id) }, counts.draft);
+      if (!ask) return;
+      await buildApi("POST", "/api/build-drafts", { library: S.lib, take_over: ask.take_over }); jobSeen = true; watchJob();
+    }
     catch (e) { toast(e.message, true); }
   };
   $$("[data-drafts]", app).forEach((b) => (b.onclick = buildDrafts));
@@ -718,10 +753,13 @@ async function viewHome() {
       if (a === "edit") location.hash = `#/edit/${id}`;
       if (a === "run") {
         closeMenus();
+        let ask;
+        try { ask = await askTakeOver({ ids: [c.id] }); } catch (err) { return toast(err.message, true); }
+        if (!ask) return;
         el.dataset.local = "1";
         buildOverlay(el, { pct: 0, step: "Starting" });
         pollProgress();
-        try { const r = await buildApi("POST", `/api/collections/${id}/run`); toast(r.message, r.status === "error"); }
+        try { const r = await buildApi("POST", `/api/collections/${id}/run?take_over=${ask.take_over}`); toast(r.message, r.status === "error"); }
         catch (err) { toast(err.message, true); }
         viewHome();
       }
@@ -741,6 +779,15 @@ async function viewHome() {
         try { const row = await api("POST", "/api/collections", { rule }); toast(`Made “${name}”. Change what you like, then build it.`); location.hash = `#/edit/${row.id}`; }
         catch (err) { toast(err.message, true); }
       }
+      if (a === "back") {
+        closeMenus();
+        const ok = await confirmBox(`Restore the original “${esc(c.rule.name)}”?`, `In Plex it goes back to how it was before ${esc(APP())} took it over. Your version stays here as a draft.`, "Restore");
+        if (!ok) return;
+        el.dataset.local = "1";
+        buildOverlay(el, { pct: 0, step: "Restoring" });
+        try { toast((await api("POST", `/api/collections/${id}/put-back`)).message); } catch (err) { toast(err.message, true); }
+        viewHome();
+      }
       if (a === "del") {
         closeMenus();
         const ok = await confirmBox(`Delete “${c.rule.name}”?`, `${esc(S.status.app_name || "Shelfwise")} will stop managing it.`, "Delete",
@@ -757,6 +804,7 @@ async function viewHome() {
           ${c.rule.draft ? "" : '<button data-m="run">Build now</button>'}
           ${c.rule.draft ? "" : `<button data-m="pause">${c.rule.enabled ? "Pause" : "Resume"}</button>`}
           <button data-m="dup">Duplicate</button>
+          ${c.original ? '<button data-m="back">Restore original</button>' : ""}
           <button class="danger" data-m="del">Delete</button>`;
         $$("[data-m]", m).forEach((x) => (x.onclick = () => act(x.dataset.m, x)));
         el.appendChild(m);
@@ -881,11 +929,12 @@ function filterForm(f, opts, onChange, { compact = false } = {}) {
 function renderPreview(el, p, rule = null) {
   const added = new Set(p.exists ? p.added_keys : []);
   const changes = [p.to_add ? `${p.to_add} new` : "", p.to_remove ? `${p.to_remove} removed` : ""].filter(Boolean).join(", ");
-  const diff = !p.exists ? "New collection" : changes ? `${changes} since the last build` : "No changes since the last build";
+  const diff = !p.exists ? "New collection" : p.theirs ? `Already in Plex${changes ? `: ${changes}` : ""}` : changes ? `${changes} since the last build` : "No changes since the last build";
   const few = el.id === "pv" ? 15 : 40, all = el.dataset.all || p.items.length <= few + 5;
   el.innerHTML = `
     <div class="pv-summary"><b class="pv-total">${p.total.toLocaleString()} title${p.total === 1 ? "" : "s"}</b><span class="muted">${diff}</span></div>
     <div class="small muted pv-sources" ${p.sources.length < 2 && !p.sources.some((s) => s.error || s.missing) ? "hidden" : ""}>${p.sources.map((s) => `${esc(s.label)}: ${s.error ? `<span class="danger">${esc(s.error)}</span>` : `${s.found} in your library${s.missing ? `, ${s.missing} not owned` : ""}`}`).join(" · ")}</div>
+    ${p.theirs ? `<div class="warnings">Plex already has a “${esc(p.name)}” with ${p.existing_count} title${p.existing_count === 1 ? "" : "s"}, and ${esc(APP())} didn't make it. You'll be asked before it changes.</div>` : ""}
     ${p.warnings.length ? `<div class="warnings">${p.warnings.map(esc).join("<br>")}</div>` : ""}
     ${p.total ? `<div class="posters">${(all ? p.items : p.items.slice(0, few)).map((i) => `<div class="poster ${added.has(i.key) ? "new" : ""}" title="${esc(i.title)}${i.year ? ` (${i.year})` : ""}">
         <img class="img" loading="lazy" src="${img(i.thumb)}" alt="" onerror="this.style.visibility='hidden'"><div class="t">${esc(i.title)}</div><div class="y">${i.year || ""}</div></div>`).join("")}</div>${all ? "" : `<button type="button" class="quiet-btn" data-all>Show all ${p.items.length.toLocaleString()}</button>`}`
@@ -919,7 +968,7 @@ async function watchJob() {
     bar?.remove();
     if (!jobSeen) return;
     jobSeen = false;
-    toast(`Built ${j.ok} collection${j.ok === 1 ? "" : "s"}${j.errors ? `, ${j.errors} had problems (see Settings › Activity & logs)` : ""}`, !!j.errors);
+    toast(`Built ${j.ok} collection${j.ok === 1 ? "" : "s"}${j.held ? `, left ${j.held} alone (already in Plex)` : ""}${j.errors ? `, ${j.errors} had problems (see Settings › Activity & logs)` : ""}`, !!j.errors);
     if (onHome()) viewHome();
     else if ($("#pack-job")) packsProgress(j);
     return;
@@ -958,6 +1007,7 @@ function packsProgress(j, html = "") {
       : waiting.has(id) ? '<span class="badge">waiting</span>'
       : res.status === "error" ? '<span class="badge bad">problem</span>'
       : res.status === "empty" ? '<span class="badge warn">empty</span>'
+      : res.status === "held" ? '<span class="badge warn">left alone</span>'
       : '<span class="badge good">built</span>';
   });
   // All done, and nothing else ticked: on to the Collections page, as before
@@ -1848,6 +1898,12 @@ async function viewEditor(id, params) {
         `<label class="check"><input type="checkbox" name="rm" checked> Remove the old “${esc(original.name)}” from Plex</label>`);
       if (!ok) return; removeOld = ok.checks.rm;
     }
+    if (build) {
+      let ask;
+      try { ask = await askTakeOver({ rules: [rule] }); } catch (e) { return toast(e.message, true); }
+      if (!ask) return;
+      if (ask.take_over) rule.take_over = true;
+    }
     const btn = $(build ? "#save-build" : "#save");
     btn.disabled = true; const label = btn.textContent; btn.innerHTML = '<span class="spinner"></span>';
     try {
@@ -1855,7 +1911,7 @@ async function viewEditor(id, params) {
       const body = { rule, build, remove_old: removeOld };
       const send = body.build ? buildApi : api;
       const res = await (row ? send("PUT", `/api/collections/${row.id}`, body) : send("POST", "/api/collections", body));
-      if (res.result) toast(res.result.message, res.result.status === "error");
+      if (res.result) toast(res.result.message, ["error", "held"].includes(res.result.status));
       else toast("Saved");
       if (btn.isConnected) location.hash = "#/";  // still on this page
     } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = label; }
@@ -1949,12 +2005,18 @@ async function viewFranchises() {
         ${fresh.length ? `<button type="button" class="primary" id="fr-make">Make ${fresh.length} collection${fresh.length === 1 ? "" : "s"}</button>` : '<span class="muted small">Nothing new to make.</span>'}</div>
       <div class="fr-list">${rows.map((r) => `<div class="fr-row ${r.state}"><div><b>${esc(r.display)}</b><small>${r.owned} owned · ${esc(r.titles.join(", "))}${r.owned > r.titles.length ? "…" : ""}</small></div>
         ${r.state === "made" ? `<a class="badge" href="#/edit/${r.collection_id}">Made</a>` : r.state === "excluded" ? `<button type="button" class="ghost small" data-inc="${esc(r.id)}">Removed by you · bring back</button>` : '<span class="badge new">New</span>'}</div>`).join("")}</div></div>`;
-    if ($("#fr-make")) $("#fr-make").onclick = async () => { await save(); run(true); };
+    if ($("#fr-make")) $("#fr-make").onclick = async () => {
+      await save();
+      if (!values().build) return run(true);
+      let ask;
+      try { ask = await askTakeOver({ rules: fresh.map((r) => ({ library: libKey, name: r.display })) }, fresh.length); } catch (e) { return toast(e.message, true); }
+      if (ask) run(true, ask.take_over);
+    };
     $$("[data-inc]", out).forEach((b) => (b.onclick = async () => { await api("POST", `/api/franchises/${libKey}/include/${b.dataset.inc}`); run(false); }));
   };
-  const run = async (doApply) => {
+  const run = async (doApply, takeOver = false) => {
     let j;
-    try { j = await api("POST", `/api/franchises/${libKey}/scan`, { apply: doApply }); } catch (e) { toast(e.message, true); return; }
+    try { j = await api("POST", `/api/franchises/${libKey}/scan`, { apply: doApply, take_over: takeOver }); } catch (e) { toast(e.message, true); return; }
     $("#fr-find").disabled = true;
     while (true) {
       out.innerHTML = `<div class="card"><p style="margin:0"><span class="spinner"></span> ${doApply ? "Making collections" : "Looking up your movies on TMDB"}${j.total ? `: ${j.done.toLocaleString()} of ${j.total.toLocaleString()}` : "…"}</p>
@@ -1969,6 +2031,7 @@ async function viewFranchises() {
     if (j.mode === "apply") {
       const r = j.result;
       toast(r.added ? `Made ${r.added} franchise collection${r.added === 1 ? "" : "s"}` : "Nothing new to make");
+      if (r.held) toast(`${r.held} ${r.held === 1 ? "is" : "are"} already in Plex, so ${r.held === 1 ? "it was" : "they were"} left alone. You'll find ${r.held === 1 ? "it" : "them"} under Drafts.`);
       if (r.skipped && r.skipped.length) toast(`Skipped ${r.skipped.length} that share a name with a collection you already have`);
       run(false);
       return;
@@ -2104,11 +2167,18 @@ async function viewPacks() {
   });
   watchJob();  // a batch may already be building
   $("#add-packs").onclick = async (e) => {
-    const chosen = [];
+    let chosen = [];
     $$(".pack").forEach((el) => $$("[data-r]:checked", el).forEach((c) => chosen.push(packs[el.dataset.pack].rules[c.dataset.r])));
     const build = $("#build-now").checked;
     const ps = $("#pack-poster").value;
     chosen.forEach((r) => (r.poster = ps === packDef.style ? clone(packDef) : { style: ps, color: "auto", font: "bold" }));
+    if (build) {
+      let ask;
+      try { ask = await askTakeOver({ rules: chosen.map((r) => ({ library: r.library, name: r.name })) }, chosen.length); } catch (err) { return toast(err.message, true); }
+      if (!ask) return;
+      chosen = chosen.filter((r) => !ask.leave.has(r.name.toLowerCase())).map((r) => ({ ...r, take_over: ask.take_over }));
+      if (!chosen.length) return;
+    }
     e.target.disabled = true; e.target.innerHTML = '<span class="spinner"></span> Adding…';
     try {
       const r = await buildApi("POST", "/api/collections/bulk", { rules: chosen, build, background: true });
@@ -2417,7 +2487,7 @@ function wireSchedule(sch) {
   const t12 = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }); };
   const six = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return [0, 6, 12, 18].map((k) => t12(`${(h + k) % 24}:${String(m).padStart(2, "0")}`)).join(", "); };
   const draw = (s) => {
-    $("#sch-info").innerHTML = `The container's clock says <b>${esc(fmt(s.server_time, { weekday: "short", hour: "numeric", minute: "2-digit" }))}</b> (${esc(tz)}). If that's wrong, set <code>TZ</code> in the Unraid template.<br>
+    $("#sch-info").innerHTML = `The container's clock says <b>${esc(fmt(s.server_time, { weekday: "short", hour: "numeric", minute: "2-digit" }))}</b> (${esc(tz)}). If that's wrong, fix it in Unraid under Settings › Date and Time. If the Shelfwise template has a <code>TZ</code> setting, change it there instead.<br>
       Next daily build: <b>${esc(fmt(s.next_daily, { weekday: "short", hour: "numeric", minute: "2-digit" }))}</b> · weekly: <b>${esc(fmt(s.next_weekly, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}</b> · every 6 hours: ${esc(six(s.build_time))}`;
   };
   draw(sch);

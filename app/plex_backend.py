@@ -5,6 +5,8 @@ import logging
 import threading
 import time
 import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from typing import Callable, Optional
 
 import requests
@@ -600,6 +602,67 @@ class PlexBackend(Backend):
                              headers={"X-Plex-Token": self.token}, timeout=15)
         r.raise_for_status()
         return r.content, r.headers.get("Content-Type", "image/jpeg")
+
+    def foreign(self, lib_key: str, names: list[str]) -> list[dict]:
+        """Collections with these names that don't have the Shelfwise label."""
+        by_name = {n.strip().lower(): n for n in names}
+        if len(by_name) == 1:
+            col = self._collection(lib_key, names[0])
+            cols = [col] if col is not None else []
+        else:
+            cols = [c for c in self._section(lib_key).collections() if c.title.lower() in by_name]
+
+        def look(c):
+            c.reload()  # lists leave the labels out
+            if config.MANAGED_LABEL in [l.tag for l in c.labels]:
+                return None
+            return {"name": by_name.get(c.title.lower(), c.title), "count": int(c.childCount or 0), "smart": bool(c.smart)}
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            return [x for x in pool.map(look, cols) if x]
+
+    def copy_of(self, lib_key: str, title: str) -> tuple[dict, Optional[bytes]]:
+        """Everything a build changes, to put it back later."""
+        col = self._collection(lib_key, title)
+        col.reload()
+        data = {"title": col.title, "keys": self.collection_keys_for(col), "summary": col.summary or "",
+                "sort_title": col.titleSort or "", "order": getattr(col, "collectionSort", None),
+                "mode": getattr(col, "collectionMode", None), "thumb": getattr(col, "thumb", None)}
+        try:
+            hub = col.visibility()
+            data["visibility"] = {"library": bool(hub.promotedToRecommended), "home": bool(hub.promotedToOwnHome),
+                                  "shared": bool(hub.promotedToSharedHome)}
+        except Exception as e:  # older servers
+            log.info("Couldn't read where '%s' is shown: %s", title, e)
+        poster = None
+        if data["thumb"]:
+            try:
+                poster = self.image(data["thumb"], 1000)[0]
+            except Exception as e:
+                log.warning("Couldn't save the poster of '%s': %s", title, e)
+        return data, poster
+
+    def put_back(self, lib_key: str, data: dict, poster: Optional[bytes]) -> int:
+        """Make a collection like the saved copy again. Returns how many titles it has."""
+        title = data["title"]
+        custom = data.get("order") == 2
+        items = [SimpleNamespace(key=k) for k in data["keys"]]
+        modes = {-1: "default", 0: "hide", 1: "hide_items", 2: "show_items"}
+        self.apply(lib_key, title, items, {
+            "mode": "sync", "sort": "source" if custom else None, "sort_title": data.get("sort_title"),
+            "collection_mode": modes.get(data.get("mode")), "visibility": data.get("visibility") or {}})
+        col = self._collection(lib_key, title)
+        if col is None:
+            raise RuntimeError("None of its titles are in your library any more.")
+        col.reload()
+        if (col.summary or "") != data.get("summary", ""):
+            self._patiently(title, lambda: col.editSummary(data.get("summary", "")))
+        if not custom and getattr(col, "collectionSort", None) != data.get("order") and data.get("order") in (0, 1):
+            self._patiently(title, lambda: col.sortUpdate(("release", "alpha")[data["order"]]))
+        now = getattr(col, "thumb", None) or ""
+        if poster and now != data.get("thumb") and "/composite/" not in now:  # Plex redraws composites itself
+            self.upload_poster(lib_key, title, poster)
+        self._patiently(title, lambda: col.removeLabel(config.MANAGED_LABEL))  # last: now it isn't ours
+        return len(self.collection_keys_for(col))
 
     def plex_collections(self, lib_key: str) -> list[dict]:
         out = []
