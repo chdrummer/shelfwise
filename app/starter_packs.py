@@ -47,7 +47,7 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
         "id": "decades", "title": "Decades",
         "description": "One collection per decade, like “1980s” and “1990s”.",
         "rules": [_rule(lib, f"{d['name']}s", [{"type": "plex", "filters": {"decade": d["name"]}}],
-                        sort="year_asc", sort_title=f"!decade {d['name']}")
+                        sort="release_asc", sort_title=f"!decade {d['name']}")
                   for d in decades],
     })
 
@@ -142,7 +142,7 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
         out.append({
             "id": "networks", "title": "Networks",
             "description": "Where shows first aired. “Netflix Originals” are Netflix's own shows, not all it streams.",
-            "rules": [_rule(lib, name, [{"type": "plex", "filters": {"network": names}}], sort="year_desc")
+            "rules": [_rule(lib, name, [{"type": "plex", "filters": {"network": names}}], sort="release_desc")
                       for name, names in found],
         })
 
@@ -153,7 +153,7 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
         "description": "The companies that made the shows you have most of." if found else
                        "The studios that show up most in your library.",
         "rules": [_rule(lib, s["name"], [{"type": "plex", "filters": {"studio": s["name"]}}],
-                        sort="year_desc")
+                        sort="release_desc")
                   for s in studios],
     })
 

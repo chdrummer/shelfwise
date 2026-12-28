@@ -29,8 +29,8 @@ TRAKT_CHARTS = {
     **{f"trakt_{c}_{p}": f"{c}/{p}" for c in ("watched", "recommended", "collected") for p in ("daily", "weekly", "monthly", "yearly", "all")},
 }
 SORT_MAP = {
-    "title.asc": "title", "title": "title", "release.desc": "release_desc", "year.desc": "year_desc",
-    "release.asc": "release_asc", "year.asc": "year_asc", "added.desc": "added_desc",
+    "title.asc": "title", "title": "title", "release.desc": "release_desc", "year.desc": "release_desc",
+    "release.asc": "release_asc", "year.asc": "release_asc", "added.desc": "added_desc",
     "audience_rating.desc": "rating_desc", "critic_rating.desc": "rating_desc",
     "user_rating.desc": "rating_desc", "random": "random",
 }

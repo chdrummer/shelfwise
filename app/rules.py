@@ -11,7 +11,7 @@ from typing import Optional
 
 from . import changes, db, originals
 from .backend import Backend
-from .media import SORTS, Item, clean_filters, matches, sort_items
+from .media import OLD_SORTS, SORTS, Item, clean_filters, matches, sort_items
 from .sources import external
 
 log = logging.getLogger("shelfwise.rules")
@@ -55,7 +55,9 @@ def normalize(rule: dict) -> dict:
         clean.append(s)
     r["sources"] = clean
     r["filters"] = clean_filters(r.get("filters"))
-    r["sort"] = r.get("sort") if r.get("sort") in SORTS else None
+    r["sort"] = OLD_SORTS.get(r.get("sort"), r.get("sort"))
+    if r["sort"] not in SORTS:
+        r["sort"] = None
     try:
         r["limit"] = int(r["limit"]) if r.get("limit") not in (None, "", 0, "0") else None
     except (TypeError, ValueError):
@@ -612,9 +614,21 @@ def mark_built_before():
     db.set_setting("built_as_added", 1)
 
 
+def replace_year_sorts():
+    """Once: collections sorted by year alone go by the full release date."""
+    if db.get_setting("year_sorts_replaced"):
+        return
+    for row in db.list_collections():
+        new = OLD_SORTS.get(row["rule"].get("sort"))
+        if new:
+            db.update_collection(row["id"], {**row["rule"], "sort": new})
+    db.set_setting("year_sorts_replaced", 1)
+
+
 def upgrade_saved_rules() -> int:
     """One-time changes to collections made by older versions. Returns how many changed."""
     mark_built_before()
+    replace_year_sorts()
     if db.get_setting("rules_upgraded"):
         return 0
     n = 0

@@ -15,15 +15,15 @@ FILTER_KEYS = [
 
 SORTS = {
     "title": "Title (A–Z)",
-    "year_desc": "Newest release first",
-    "year_asc": "Oldest release first",
-    "release_desc": "Newest release date first",
-    "release_asc": "Oldest release date first",
+    "release_desc": "Newest release first",
+    "release_asc": "Oldest release first",
     "added_desc": "Recently added first",
     "rating_desc": "Highest rated first",
     "random": "Random",
     "source": "Source order",
 }
+# Up to 0.5.0 there was also a sort by year alone, which left each year's titles in no real order.
+OLD_SORTS = {"year_desc": "release_desc", "year_asc": "release_asc"}
 
 
 @dataclass
@@ -145,10 +145,6 @@ def sort_items(items: list, sort: Optional[str], seed: Optional[str] = None, fre
         return list(items)
     if sort == "title":
         return sorted(items, key=lambda i: i.title.lower().removeprefix("the "))
-    if sort == "year_desc":
-        return sorted(items, key=lambda i: i.year or 0, reverse=True)
-    if sort == "year_asc":
-        return sorted(items, key=lambda i: i.year or 9999)
     if sort in ("release_desc", "release_asc"):
         key = lambda i: i.released or (f"{i.year}-12-31" if i.year else "")
         return sorted(items, key=key, reverse=sort == "release_desc")

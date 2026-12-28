@@ -28,7 +28,7 @@ def test_matches():
 def test_sort():
     a, b = item(key="a", title="B", year=2000), item(key="b", title="A", year=1990)
     assert [x.key for x in sort_items([a, b], "title")] == ["b", "a"]
-    assert [x.key for x in sort_items([a, b], "year_desc")] == ["a", "b"]
+    assert [x.key for x in sort_items([a, b], "release_desc")] == ["a", "b"]
     r1 = sort_items([item(key=str(n)) for n in range(20)], "random", seed="x")
     r2 = sort_items([item(key=str(n)) for n in range(20)], "random", seed="x")
     assert [x.key for x in r1] == [x.key for x in r2]
@@ -132,3 +132,23 @@ def test_random_order_reshuffles_every_build(client):
     s2 = rules.resolve(rules.normalize(rule), b, rules.settings_dict(), seed="b")
     assert [i.key for i in s1.items] != [i.key for i in s2.items]
     assert sorted(i.key for i in s1.items) == sorted(i.key for i in s2.items)
+
+
+def test_release_sorts_use_the_full_date():
+    a, b, c = item(key="jan", year=2024, released="2024-01-05"), item(key="dec", year=2024, released="2024-12-20"), \
+        item(key="old", year=1999, released="1999-06-01")
+    assert [i.key for i in sort_items([a, c, b], "release_desc")] == ["dec", "jan", "old"]
+    assert [i.key for i in sort_items([a, c, b], "release_asc")] == ["old", "jan", "dec"]
+
+
+def test_the_old_year_sorts_become_release_dates(client):
+    from app import db, rules
+    base = {"name": "A24", "library": "1", "sources": [{"type": "plex", "filters": {"studio": "A24"}}]}
+    assert rules.normalize({**base, "sort": "year_desc"})["sort"] == "release_desc"
+    ids = [db.add_collection({**base, "name": s, "sort": s})["id"] for s in ("year_desc", "year_asc", "title")]
+    db.set_setting("year_sorts_replaced", None)
+    rules.replace_year_sorts()
+    assert [db.get_collection(i)["rule"]["sort"] for i in ids] == ["release_desc", "release_asc", "title"]
+    assert not {"year_desc", "year_asc"} & set(client.get("/api/meta").json()["sorts"])
+    packs = client.get("/api/starter-packs/1").json()
+    assert {r.get("sort") for p in packs if p["id"] == "studios" for r in p["rules"]} == {"release_desc"}
