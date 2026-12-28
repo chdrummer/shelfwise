@@ -59,3 +59,38 @@ def test_providers_and_pack_in_demo(client):
     client.post("/api/settings", json={"watch_region": "ca"})
     assert client.get("/api/settings").json()["watch_region"] == "CA"
     client.post("/api/settings", json={"watch_region": "US"})
+
+
+def _pick(*names):
+    from app.starter_packs import streamers
+    return dict(streamers([{"id": i + 1, "name": n} if isinstance(n, str) else {"id": n[0], "name": n[1]}
+                           for i, n in enumerate(names)]))
+
+
+def test_services_are_found_after_a_rename():
+    got = _pick("Netflix", "HBO Max", "HBO Max Amazon Channel", "Maxdome", "Peacock Premium", "Peacock Premium Plus",
+                "Starz Amazon Channel", "Starz", "Starz Apple TV Channel")
+    assert got == {"Netflix": [1], "HBO Max": [2], "Peacock": [5], "Starz": [8]}
+    assert _pick("Max", "Maxdome") == {"Max": [1]} and _pick("Maxdome") == {}
+
+
+def test_apple_tv_is_the_service_not_the_store():
+    assert _pick((2, "Apple TV"), (350, "Apple TV Plus")) == {"Apple TV+": [350]}
+    assert _pick((2, "Apple TV Store"), (350, "Apple TV")) == {"Apple TV": [350]}
+    assert _pick((2, "Apple TV"), (350, "Apple TV")) == {"Apple TV": [350]}
+
+
+def test_showtime_is_part_of_paramount():
+    got = _pick("Paramount+ with Showtime", "Paramount Plus", "Showtime Amazon Channel")
+    assert got == {"Paramount+": [2], "Showtime": [1, 3]}
+    got = _pick("Paramount Plus Premium", "Paramount Plus Essential", "Starz")
+    assert got == {"Paramount+": [2], "Starz": [3], "Paramount+ Premium": [1]}
+    assert _pick("Paramount Plus Premium") == {"Paramount+ Premium": [1]}
+    assert _pick("Paramount Plus Premium", "Paramount Plus") == {"Paramount+": [2], "Paramount+ Premium": [1]}
+
+
+def test_the_pack_uses_every_showtime_id(client, monkeypatch):
+    lib = next(l for l in client.get("/api/libraries").json() if l["type"] == "movie")["key"]
+    packs = {p["id"]: p for p in client.get(f"/api/starter-packs/{lib}").json()}
+    names = [r["name"] for r in packs["streaming"]["rules"]]
+    assert {"On HBO Max", "On Showtime", "On Starz"} <= set(names)

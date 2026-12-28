@@ -1155,7 +1155,7 @@ def tmdb_providers(media: str = "movie", region: str = ""):
     region = (region or db.get_setting("watch_region") or "US").upper()[:2]
     b = backend(required=False)
     if b is not None and b.demo:
-        names = ["Netflix", "Amazon Prime Video", "Disney Plus", "Max", "Hulu", "Apple TV Plus", "Paramount Plus", "Peacock Premium"]
+        names = ["Netflix", "Amazon Prime Video", "Disney Plus", "HBO Max", "Hulu", "Apple TV Plus", "Paramount Plus", "Peacock Premium"]
         return {"region": region, "credit": external.JUSTWATCH_CREDIT,
                 "providers": [{"id": i + 1, "name": n, "logo": None} for i, n in enumerate(names)]}
     try:
