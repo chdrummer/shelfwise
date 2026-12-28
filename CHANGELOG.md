@@ -11,6 +11,7 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 - **TV networks.** A new **Networks** starter pack for TV libraries: HBO, NBC, BBC, Adult Swim and the others you have at least 5 shows from. Netflix's and other services' own shows come as "Netflix Originals" and so on. There's a **Network** filter in the editor too. It uses the networks Plex keeps, so the library needs the "Plex TV Series" agent.
   <!-- app: link=#/packs label="See starter packs" icon=stack title="TV networks" text="New starter packs for HBO, NBC, BBC and more, and a Network filter for your own collections." -->
 - **Fixed: networks in imported Kometa files** were matched against the studio. If you imported any before this, import those files again.
+- **Fixed: the editor said "null"** for collections with no order set, like Emmy Winners. It now says "Plex's order".
 - **Type a number to arrange.** On the Arrange page, click a collection's number and type a new one to move it there. Handy for long lists. Dragging and the arrows still work.
 - **Fixed: the preview said "since the last build"** for collections Shelfwise had never built.
 - **Fixed: new installs on Unraid were set to New York time.** Shelfwise now uses your server's own time zone. If you installed it before this and builds run at the wrong hour, edit the Shelfwise template and change **TZ** under the advanced settings, or remove it.

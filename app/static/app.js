@@ -1771,7 +1771,7 @@ async function viewEditor(id, params) {
           <div class="add-source" id="add-source" ${row ? "hidden" : ""}>${Object.entries(NEW_SOURCES).map(([k, v]) => `<button type="button" data-add="${k}">${v.label}<small>${v.hint}</small></button>`).join("")}</div></section>
         <section><h2>Options</h2>
         ${opt("order", "Order and limit", `<div class="grid2">
-            <label class="field"><span>Order</span><select id="f-sort">${Object.entries(m.sorts).map(([k, v]) => `<option value="${k}" ${rule.sort === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+            <label class="field"><span>Order</span><select id="f-sort">${rule.sort ? "" : '<option value="" selected>Plex\'s order</option>'}${Object.entries(m.sorts).map(([k, v]) => `<option value="${k}" ${rule.sort === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
             <label class="field"><span>Maximum titles</span><input type="number" min="0" id="f-limit" value="${rule.limit || ""}" placeholder="No limit"></label>
           </div>
           <p class="small muted ${rule.sort === "random" ? "" : "hidden"}" id="random-note" style="margin-bottom:0">Shuffled again every time it builds, including each scheduled build. With a maximum, a different set of titles is picked each time too. The preview shows one example shuffle.</p>`)}
@@ -1804,7 +1804,7 @@ async function viewEditor(id, params) {
 
   // What each option is set to, shown on its closed row.
   const optText = {
-    order: () => `${m.sorts[rule.sort] || rule.sort}, ${rule.limit ? `up to ${rule.limit}` : "no limit"}`,
+    order: () => `${m.sorts[rule.sort] || "Plex's order"}, ${rule.limit ? `up to ${rule.limit}` : "no limit"}`,
     match: () => FILTERS.filter((d) => filterSet(d, rule.filters)).map((d) => d.text(rule.filters)).join(", ") || "Nothing extra",
     poster: () => m.poster_styles[rule.poster.style] || rule.poster.style,
     schedule: () => (rule.enabled ? (m.schedules[rule.schedule] || rule.schedule) + (rule.mode === "append" ? ", only adds" : "") : "Paused"),
@@ -1952,7 +1952,7 @@ async function viewEditor(id, params) {
     rule.sources.forEach((s) => { if (s.type === "items") { s.keys = []; s.titles = {}; } });
     renderSources(); renderPostFilters(); changed();
   };
-  $("#f-sort").onchange = (e) => { rule.sort = e.target.value; $("#random-note").classList.toggle("hidden", rule.sort !== "random"); changed(); };
+  $("#f-sort").onchange = (e) => { rule.sort = e.target.value || null; $("#random-note").classList.toggle("hidden", rule.sort !== "random"); changed(); };
   $("#f-limit").oninput = (e) => { rule.limit = parseInt(e.target.value, 10) || null; changed(); };
   $("#f-mode").onchange = (e) => { rule.mode = e.target.value; changed(); };
   $("#f-summary").oninput = (e) => (rule.summary = e.target.value);
