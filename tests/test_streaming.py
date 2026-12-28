@@ -84,9 +84,9 @@ def test_showtime_is_part_of_paramount():
     got = _pick("Paramount+ with Showtime", "Paramount Plus", "Showtime Amazon Channel")
     assert got == {"Paramount+": [2], "Showtime": [1, 3]}
     got = _pick("Paramount Plus Premium", "Paramount Plus Essential", "Starz")
-    assert got == {"Paramount+": [2], "Starz": [3], "Paramount+ Premium": [1]}
-    assert _pick("Paramount Plus Premium") == {"Paramount+ Premium": [1]}
-    assert _pick("Paramount Plus Premium", "Paramount Plus") == {"Paramount+": [2], "Paramount+ Premium": [1]}
+    assert got == {"Paramount+": [2], "Starz": [3]}
+    assert _pick("Paramount Plus Premium") == {"Paramount+": [1]}
+    assert _pick("Paramount Plus Premium", "Paramount Plus") == {"Paramount+": [2]}
 
 
 def test_the_pack_uses_every_showtime_id(client, monkeypatch):

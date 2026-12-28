@@ -265,7 +265,7 @@ STREAMERS = [("Netflix",), ("Amazon Prime Video",), ("Disney Plus",), ("HBO Max"
 APPLE_TV = 350  # the service; a store with nearly the same name only sells and rents
 PRETTY = {"Disney Plus": "Disney+", "Apple TV Plus": "Apple TV+", "Paramount Plus": "Paramount+",
           "Paramount Plus Essential": "Paramount+", "Amazon Prime Video": "Prime Video", "Peacock Premium": "Peacock",
-          "Paramount Plus Premium": "Paramount+ Premium"}
+          "Paramount Plus Premium": "Paramount+"}
 
 
 def _plain(name: str) -> str:
@@ -293,10 +293,8 @@ def streamers(provs: list[dict]) -> list[tuple[str, list[int]]]:
         if best:
             add(best[0]["name"], best)
         if names[0] == "Starz":
-            # Showtime closed its own service: it's part of a Paramount+ plan now, or an add-on channel
+            # Showtime closed its own service: some countries' lists still have a plan or channel with its name
             add("Showtime", [p for p in provs if "showtime" in _plain(p["name"])])
-            if out[-1:] and out[-1][0] != "Showtime":
-                add("Paramount+ Premium", [p for p in provs if _plain(p["name"]) == "paramountpluspremium"])
     return out
 
 
