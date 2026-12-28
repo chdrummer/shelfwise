@@ -19,6 +19,7 @@ GENRES = ["Action", "Comedy", "Drama", "Horror", "Science Fiction", "Thriller", 
           "Animation", "Family", "Documentary", "Crime", "Fantasy", "Adventure", "Mystery"]
 STUDIOS = ["A24", "Warner Bros.", "Universal Pictures", "Paramount", "Neon", "Pixar",
            "Studio Ghibli", "Lionsgate", "Focus Features", "Blumhouse"]
+NETWORKS = ["HBO", "NBC", "BBC One", "BBC Two", "Netflix", "FX", "[adult swim]", "Local TV", "AMC"]
 ACTORS = ["Ava Stone", "Marcus Lee", "Priya Shah", "Tom Avery", "Lena Ortiz", "Jonah Pike",
           "Grace Kim", "Owen Hart", "Nadia Cole", "Sam Rivers"]
 DIRECTORS = ["R. Okafor", "J. Lindqvist", "M. Tanaka", "S. Moreau", "D. Alvarez"]
@@ -44,6 +45,7 @@ def _make(lib_type: str, n: int, seed: int) -> list[Item]:
             tmdb=str(10000 + k), imdb=f"tt{9000000 + k}", tvdb=str(70000 + k) if lib_type == "show" else None,
             genres=rnd.sample(GENRES, rnd.randint(1, 3)),
             studio=rnd.choice(STUDIOS),
+            network=NETWORKS[k % len(NETWORKS)] if lib_type == "show" else None,
             content_rating=rnd.choice(RATINGS if lib_type == "movie" else SHOW_RATINGS),
             rating=round(rnd.uniform(4.5, 9.4), 1),
             added_at=now - rnd.randint(0, 900) * 86400,

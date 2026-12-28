@@ -170,7 +170,7 @@ def resolve(rule: dict, backend: Backend, settings: dict, seed: Optional[str] = 
                             "Add a filter to it or remove it.")
     items = list(seen.values())
     if rule["filters"]:
-        items = [i for i in items if matches(i, rule["filters"])]
+        items = backend.only_networks(lib.key, [i for i in items if matches(i, rule["filters"])], rule["filters"])
     items = sort_items(items, rule["sort"], seed=seed or rule["name"], fresh=seed is not None)
     if rule["limit"]:
         items = items[: rule["limit"]]

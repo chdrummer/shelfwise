@@ -31,7 +31,7 @@
 <summary><b>More about each feature</b></summary>
 
 - **Sign in with Plex.** Shelfwise finds your server and libraries on its own.
-- **Starter packs.** Decades, genres, studios, content ratings, "Recently Added", "Unwatched Gems", trending lists and more, built from what's actually in your library. Tick the ones you want and you're done.
+- **Starter packs.** Decades, genres, studios, TV networks, content ratings, "Recently Added", "Unwatched Gems", trending lists and more, built from what's actually in your library. Tick the ones you want and you're done.
 - **Preview before anything changes.** Every collection shows its posters, what's new (+) and what will be removed (−), plus titles on a list that you don't own yet.
 - **Posters.** Make collection posters in one click: a mosaic of the collection's own posters, a spotlight with a blurred backdrop, a clean title card, official TMDB franchise artwork, or your own image. Pick a color (or let it match the posters) and a lettering style, see it live, and apply it to one collection or a whole library. Posters update by themselves when a collection's contents change.
 - **MediUX & TPDb artwork.** Pick a MediUX set for a franchise collection, or paste a poster link from ThePosterDB, MediUX or anywhere else.
@@ -114,7 +114,7 @@ services:
 
 | Source | Needs | Examples |
 | --- | --- | --- |
-| Your library | nothing | genre, decade, year range, studio, actor, director, content rating, watched/unwatched, recently added, minimum rating |
+| Your library | nothing | genre, decade, year range, studio, network (TV), actor, director, content rating, watched/unwatched, recently added, minimum rating |
 | TMDB | free API key | trending, popular, top rated, now playing, any list, any collection (franchise), keyword |
 | Trakt | free Client ID (plus Client Secret to sign in) | trending, popular, most watched / recommended / collected by period, box office, any public list; signed in: recommended for you, your watchlist, your collection, your private lists |
 | MDBList | nothing (free key optional) | any public list link; with a key, pick from your own lists or search MDBList |

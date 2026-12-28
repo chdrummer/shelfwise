@@ -13,7 +13,7 @@ import requests
 from plexapi.exceptions import BadRequest, NotFound, PlexApiException
 from plexapi.server import PlexServer
 
-from . import config, progress
+from . import config, networks, progress
 from .backend import Backend
 from .media import Item, Library, clean_filters, matches
 
@@ -284,8 +284,75 @@ class PlexBackend(Backend):
                 found[it.key] = it
         return list(found.values()), self._library_size(lib_key)
 
+    # Networks: Plex lists the ones in a library with a ready-made address for the shows of each.
+    def _network_paths(self, lib_key: str) -> Optional[dict[str, str]]:
+        """{name: address}, or None if this library can't be filtered by network."""
+        cache = self.__dict__.setdefault("_networks", {})
+        hit = cache.get(str(lib_key))
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        paths = None
+        sec = self._section(lib_key)
+        if sec.TYPE == "show":
+            try:
+                paths = {c.title: c.fastKey or f"/library/sections/{int(lib_key)}/all?network={c.key}"
+                         for c in sec.listFilterChoices("network") if c.title}
+            except NotFound:
+                pass  # an older agent: no such filter
+        cache[str(lib_key)] = (time.time(), paths)
+        return paths
+
+    def _network_rows(self, path: str, start: int = 0, size: int = 1000) -> dict:
+        r = self.session.get(f"{self.url}{path}",
+                             params={"type": 2, "X-Plex-Container-Start": start, "X-Plex-Container-Size": size},
+                             headers={"X-Plex-Token": self.token, "Accept": "application/json"}, timeout=60)
+        r.raise_for_status()
+        return r.json().get("MediaContainer", {})
+
+    def networks(self, lib_key: str) -> Optional[list[str]]:
+        paths = self._network_paths(lib_key)
+        return None if paths is None else sorted(paths, key=str.lower)
+
+    def network_counts(self, lib_key: str) -> dict[str, int]:
+        """One small question per network, so the answer is kept for a few hours."""
+        cache = self.__dict__.setdefault("_network_counts", {})
+        hit = cache.get(str(lib_key))
+        if hit and time.time() - hit[0] < 6 * 3600:
+            return hit[1]
+        big = {networks.norm(n) for _, names in networks.MAJOR for n in names}
+        paths = sorted((self._network_paths(lib_key) or {}).items(), key=lambda p: networks.norm(p[0]) not in big)[:300]
+
+        def count(p):
+            mc = self._network_rows(p[1], size=0)
+            return p[0], int(mc.get("totalSize", mc.get("size", 0)))
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            counts = dict(pool.map(count, paths))
+        cache[str(lib_key)] = (time.time(), counts)
+        return counts
+
+    def network_keys(self, lib_key: str, names: list[str]) -> set[str]:
+        wanted = {networks.norm(n) for n in names}
+        keys: set = set()
+        for name, path in (self._network_paths(lib_key) or {}).items():
+            if networks.norm(name) not in wanted:
+                continue
+            start = 0
+            while True:
+                mc = self._network_rows(path, start)
+                rows = mc.get("Metadata") or []
+                keys.update(str(m.get("ratingKey")) for m in rows)
+                start += len(rows)
+                if not rows or start >= int(mc.get("totalSize", start)):
+                    break
+        return keys
+
+    def invalidate(self, lib_key: Optional[str] = None):
+        super().invalidate(lib_key)
+        for cache in (self.__dict__.get("_networks", {}), self.__dict__.get("_network_counts", {})):
+            cache.clear()
+
     def search(self, lib_key: str, filters: dict) -> list[Item]:
-        found = self._search(lib_key, filters)
+        found = self.only_networks(lib_key, self._search(lib_key, filters), filters)
         exact = {k: filters[k] for k in ("path_contains", "year_min", "year_max", "min_rating") if filters.get(k)}
         if exact:
             found = [i for i in found if matches(i, exact)]

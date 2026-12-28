@@ -12,8 +12,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Optional
 
-from . import config
-from .media import Item, Library, matches
+from . import config, networks
+from .media import Item, Library, clean_filters, matches
 
 log = logging.getLogger("shelfwise")
 
@@ -242,7 +242,34 @@ class Backend:
 
     def search(self, lib_key: str, filters: dict) -> list[Item]:
         """Default: filter the cached library in Python. Plex overrides for accuracy."""
-        return [i for i in self.all_items(lib_key) if matches(i, filters)]
+        return self.only_networks(lib_key, [i for i in self.all_items(lib_key) if matches(i, filters)], filters)
+
+    # -- TV networks (see networks.py) ---------------------------------------
+    def networks(self, lib_key: str) -> Optional[list[str]]:
+        """The networks in a library, or None if it doesn't have them (movies, older TV agents)."""
+        return sorted(self.network_counts(lib_key), key=str.lower) or None
+
+    def network_counts(self, lib_key: str) -> dict[str, int]:
+        return dict(Counter(i.network for i in self.all_items(lib_key) if i.network))
+
+    def network_keys(self, lib_key: str, names: list[str]) -> set[str]:
+        """The shows from any of these networks."""
+        wanted = {networks.norm(n) for n in names}
+        return {i.key for i in self.all_items(lib_key) if i.network and networks.norm(i.network) in wanted}
+
+    def only_networks(self, lib_key: str, items: list[Item], filters: Optional[dict]) -> list[Item]:
+        """Apply the network filter, if there is one. Raises if the library has no networks, so a
+        collection never ends up with every show in it."""
+        wanted = clean_filters(filters).get("network")
+        if not wanted:
+            return items
+        if self.networks(lib_key) is None:
+            from .sources.external import SourceError
+            raise SourceError("Plex has no networks for this library. It needs to be a TV library that uses the "
+                              "“Plex TV Series” agent.")
+        names = wanted if isinstance(wanted, list) else str(wanted).split(",")
+        keys = self.network_keys(lib_key, names)
+        return [i for i in items if i.key in keys]
 
     def id_index(self, lib_key: str) -> dict:
         idx = {}
@@ -264,6 +291,11 @@ class Backend:
         if hit and hit[0] is items:
             return hit[1]
         result = self._compute_options(items)
+        try:
+            result["networks"] = [{"name": n} for n in self.networks(lib_key) or []]
+        except Exception as e:  # the rest of the editor works without them
+            log.info("Couldn't read the networks: %s", e)
+            return {**result, "networks": []}
         with self._cache_lock:
             self._options[lib_key] = (items, result)
         return result

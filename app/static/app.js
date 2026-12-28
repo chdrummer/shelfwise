@@ -189,6 +189,9 @@ function wireKeyTests(root = document) {
   });
 }
 
+// A few networks by name, then how many more: "BBC" is seven of them.
+const netList = (v) => { const a = [].concat(v || []); return a.length > 3 ? `${a.slice(0, 2).join(", ")} and ${a.length - 2} more` : joinList(a); };
+
 function sourceLabel(s) {
   const m = S.meta || {};
   if (s.type === "plex") {
@@ -197,6 +200,7 @@ function sourceLabel(s) {
     if (f.decade) bits.push(`${f.decade}s`);
     if (f.year_min || f.year_max) bits.push(`${f.year_min || "…"}–${f.year_max || "…"}`);
     if (f.studio) bits.push([].concat(f.studio).join(", "));
+    if (f.network) bits.push(netList(f.network));
     if (f.actor) bits.push(`with ${[].concat(f.actor).join(", ")}`);
     if (f.director) bits.push(`by ${[].concat(f.director).join(", ")}`);
     if (f.content_rating?.length) bits.push([].concat(f.content_rating).join("/"));
@@ -900,6 +904,7 @@ const FILTERS = [
   { id: "year", name: "Year", keys: ["year_min", "year_max"], text: (f) => (f.year_min && f.year_max ? (f.year_min === f.year_max ? `${f.year_min}` : `${f.year_min} to ${f.year_max}`) : f.year_min ? `${f.year_min} or later` : `${f.year_max} or earlier`) },
   { id: "min_rating", name: "Rating", keys: ["min_rating"], text: (f) => `${f.min_rating} or higher` },
   { id: "studio", name: "Studio", keys: ["studio"], text: (f) => joinList(f.studio) },
+  { id: "network", name: "Network", keys: ["network"], text: (f) => netList(f.network) },
   { id: "watch", name: "Watched", keys: ["unwatched", "watched"], text: (f) => (f.unwatched ? "Unwatched only" : "Watched only") },
   { id: "added_within_days", name: "Added to Plex", keys: ["added_within_days"], text: (f) => `In the last ${f.added_within_days} days` },
   { id: "content_rating", name: "Content rating", keys: ["content_rating"], text: (f) => joinList(f.content_rating) },
@@ -932,6 +937,7 @@ function filterForm(f, opts, onChange, { compact = false } = {}) {
     year: () => `<input type="number" data-k="year_min" aria-label="From year" value="${esc(f.year_min || "")}" placeholder="From"><input type="number" data-k="year_max" aria-label="To year" value="${esc(f.year_max || "")}" placeholder="To">`,
     min_rating: () => `<input type="number" step="0.5" min="0" max="10" data-k="min_rating" aria-label="Lowest rating, 0 to 10" value="${esc(f.min_rating || "")}" placeholder="Lowest, 0 to 10">`,
     studio: () => text("studio", "Studio", "e.g. A24", "dl-studios"),
+    network: () => text("network", "Network", "e.g. HBO, or several with commas", "dl-nets"),
     watch: () => `<select data-k="watch" aria-label="Watched"><option value="">Pick one</option><option value="unwatched" ${f.unwatched ? "selected" : ""}>Unwatched only</option><option value="watched" ${f.watched ? "selected" : ""}>Watched only</option></select>`,
     added_within_days: () => `<select data-k="added_within_days" aria-label="Added to Plex"><option value="">Any time</option>${[...new Set([7, 14, 30, 90, 180, 365, Number(f.added_within_days) || 7])].sort((a, b) => a - b).map((d) => `<option value="${d}" ${String(f.added_within_days) === String(d) ? "selected" : ""}>In the last ${d} days</option>`).join("")}</select>`,
     content_rating: () => `<div class="flt-wide"><div class="chips" data-k="content_rating">${[...new Set([...[].concat(f.content_rating || []), ...(opts.content_ratings || []).map((r) => r.name)])].map((r) => `<button type="button" class="chip ${sel(f.content_rating, r) ? "on" : ""}" data-v="${esc(r)}">${esc(r)}</button>`).join("")}</div></div>`,
@@ -947,6 +953,7 @@ function filterForm(f, opts, onChange, { compact = false } = {}) {
   function draw(focus) {
     const rows = FILTERS.filter((d) => filterSet(d, f) || ui.ids.has(d.id));
     const more = FILTERS.filter((d) => !rows.includes(d) && !(compact && d.extra) && d.id !== "title_contains"
+      && !(d.id === "network" && !(opts.networks || []).length)
       && !(d.id === "content_rating" && !opts.loading && !(opts.content_ratings || []).length));
     const adding = ui.adding || !rows.length;
     wrap.innerHTML = `<div class="flt">${rows.map((d) => (ui.ids.has(d.id)
@@ -955,6 +962,7 @@ function filterForm(f, opts, onChange, { compact = false } = {}) {
       ${adding ? `<div class="flt-add">${rows.length ? "" : `<p class="small muted">${compact ? "Keep only titles with a certain:" : "Pick what to filter by:"}</p>`}<div class="chips">${more.map((d) => `<button type="button" class="chip" data-new="${d.id}">${d.name}</button>`).join("")}</div></div>`
         : more.length ? '<button type="button" class="add-link" data-more>+ Add a filter</button>' : ""}
       <datalist id="dl-cols">${(S.collections || []).map((c) => `<option value="${esc(c.rule.name)}">`).join("")}</datalist>
+      <datalist id="dl-nets">${(opts.networks || []).map((x) => `<option value="${esc(x.name)}">`).join("")}</datalist>
       <datalist id="dl-studios">${(opts.studios || []).map((x) => `<option value="${esc(x.name)}">`).join("")}</datalist>`;
     if (focus) $(focus, wrap)?.focus();
     $$(".chips[data-k]", wrap).forEach((box) => (box.onclick = (e) => {
@@ -970,7 +978,7 @@ function filterForm(f, opts, onChange, { compact = false } = {}) {
         const k = el.dataset.k, v = el.value.trim();
         if (k === "watch") { delete f.unwatched; delete f.watched; if (v) f[v] = true; }
         else if (!v) delete f[k];
-        else if (["studio", "actor", "director", "audio_language", "collection", "path_contains"].includes(k)) f[k] = toList(v);
+        else if (["studio", "network", "actor", "director", "audio_language", "collection", "path_contains"].includes(k)) f[k] = toList(v);
         else if (["decade", "year_min", "year_max", "added_within_days"].includes(k)) f[k] = parseInt(v, 10);
         else if (k === "min_rating") f[k] = parseFloat(v);
         else f[k] = v;
@@ -1739,7 +1747,7 @@ async function viewEditor(id, params) {
   }
   const original = row ? clone(row.rule) : null;
   // Don't wait for the library's genre/studio lists: draw now, fill them in when they arrive.
-  const blankOpts = { loading: true, genres: [], studios: [], decades: [], content_ratings: [] };
+  const blankOpts = { loading: true, genres: [], studios: [], networks: [], decades: [], content_ratings: [] };
   let opts = S.options[rule.library] || blankOpts;
   const m = S.meta;
 

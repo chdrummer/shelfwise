@@ -8,7 +8,7 @@ from typing import Optional
 
 # Filter keys Shelfwise understands (used by the editor, the resolver and Kometa import).
 FILTER_KEYS = [
-    "genres", "genre_mode", "year_min", "year_max", "decade", "studio", "actor",
+    "genres", "genre_mode", "year_min", "year_max", "decade", "studio", "network", "actor",
     "director", "content_rating", "unwatched", "watched", "added_within_days",
     "min_rating", "title_contains", "audio_language", "collection", "path_contains",
 ]
@@ -48,6 +48,7 @@ class Item:
     tvdb: Optional[str] = None
     genres: list = field(default_factory=list)
     studio: Optional[str] = None
+    network: Optional[str] = None      # only in demo mode: Plex leaves it out of its lists
     content_rating: Optional[str] = None
     rating: Optional[float] = None
     added_at: Optional[float] = None   # epoch seconds
@@ -135,6 +136,7 @@ def matches(item: Item, f: dict, now: Optional[float] = None) -> bool:
     if paths and not any(p in fp.lower() for p in paths for fp in item.paths):
         return False
     # audio_language needs media details only Plex has; it is applied by Plex's own search.
+    # network isn't in the item either: use Backend.only_networks() as well.
     return True
 
 

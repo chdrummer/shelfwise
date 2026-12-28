@@ -1,7 +1,12 @@
 """One-click starter packs built from what is actually in the library."""
 from __future__ import annotations
 
+import logging
+
+from . import networks
 from .backend import Backend
+
+log = logging.getLogger("shelfwise.packs")
 
 MIN_ITEMS = 5
 
@@ -128,10 +133,25 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
                   for g in genres],
     })
 
+    found = []
+    if not is_movie:
+        try:
+            found = networks.pack(backend.network_counts(lib.key), MIN_ITEMS)
+        except Exception as e:  # the other packs don't need it
+            log.warning("Couldn't read the networks: %s", e)
+        out.append({
+            "id": "networks", "title": "Networks",
+            "description": "Where shows first aired. “Netflix Originals” are Netflix's own shows, not all it streams.",
+            "rules": [_rule(lib, name, [{"type": "plex", "filters": {"network": names}}], sort="year_desc")
+                      for name, names in found],
+        })
+
     studios = [s for s in opts["studios"] if s["count"] >= MIN_ITEMS][:12]
     out.append({
-        "id": "studios", "title": "Studios" if is_movie else "Networks & studios",
-        "description": "The studios that show up most in your library.",
+        # older TV agents keep the network in the studio field
+        "id": "studios", "title": "Studios" if is_movie or found else "Networks & studios",
+        "description": "The companies that made the shows you have most of." if found else
+                       "The studios that show up most in your library.",
         "rules": [_rule(lib, s["name"], [{"type": "plex", "filters": {"studio": s["name"]}}],
                         sort="year_desc")
                   for s in studios],
@@ -228,7 +248,7 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
 
 # Kometa "default" collection files that map onto a starter pack.
 KOMETA_DEFAULTS = {
-    "genre": "genres", "decade": "decades", "studio": "studios", "network": "studios",
+    "genre": "genres", "decade": "decades", "studio": "studios", "network": "networks",
     "content_rating_us": "content_ratings", "content_rating_uk": "content_ratings",
     "content_rating_mal": "content_ratings", "basic": "essentials", "tmdb": "tmdb", "trakt": "trakt",
     "seasonal": "seasonal", "imdb": "awards", "oscars": "awards", "golden": "awards", "bafta": "awards",

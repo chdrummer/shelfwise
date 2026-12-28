@@ -100,7 +100,7 @@ def _filters_from(attrs: dict, notes: list) -> dict:
                     ys = [int(str(x)[:4]) for x in d]
                     f["year_min"], f["year_max"] = min(ys), max(ys) + 9
             elif base in ("studio", "network") and mod in ("", "is"):
-                f["studio"] = [str(x) for x in _as_list(val)]
+                f[base] = [str(x) for x in _as_list(val)]
             elif base == "actor" and mod in ("", "is"):
                 f["actor"] = [str(x) for x in _as_list(val)]
             elif base == "director" and mod in ("", "is"):
