@@ -104,6 +104,11 @@ def test_names():
     assert len(titles) == len(set(titles))
 
 
+def test_hbo_and_hbo_max_are_one():
+    got = dict(networks.pack({"HBO": 3, "HBO Max": 1, "Max": 1, "Netflix": 9}, 5))
+    assert got == {"HBO": ["HBO", "HBO Max", "Max"], "Netflix Originals": ["Netflix"]}
+
+
 def test_demo_and_movies(client):
     b = main.backend()
     tv, movies = ([x.key for x in b.libraries() if x.type == t][0] for t in ("show", "movie"))

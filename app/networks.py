@@ -6,7 +6,7 @@ from __future__ import annotations
 # The big ones, in the order the starter pack shows them: collection name -> the names Plex may use.
 # Every name is kept in the collection's filter, so a show from BBC Three still lands in BBC later on.
 MAJOR: list[tuple[str, list[str]]] = [
-    ("HBO", ["HBO"]),
+    ("HBO", ["HBO", "HBO Max", "Max"]),
     ("NBC", ["NBC"]),
     ("ABC", ["ABC", "ABC (US)"]),
     ("CBS", ["CBS"]),
@@ -43,7 +43,6 @@ MAJOR: list[tuple[str, list[str]]] = [
     # Streaming services count as the network of their own shows. "On Netflix" is what's streaming there now.
     ("Netflix Originals", ["Netflix"]),
     ("Prime Video Originals", ["Prime Video", "Amazon Prime Video", "Amazon", "Amazon Freevee"]),
-    ("HBO Max Originals", ["HBO Max", "Max"]),
     ("Hulu Originals", ["Hulu"]),
     ("Apple TV Originals", ["Apple TV", "Apple TV+"]),
     ("Disney+ Originals", ["Disney+"]),
