@@ -2131,7 +2131,7 @@ async function viewArrange() {
       <span class="spacer"></span>
       <div class="ed-acts"><button type="button" class="quiet-btn" id="ar-az">Sort A–Z</button><button class="primary" id="ar-save" disabled>Save order</button></div>
     </div>
-    <p class="muted" style="margin:0 0 14px"><span id="ar-state">Drag to reorder.</span> Other Plex collections stay below these, A–Z.</p>
+    <p class="muted" style="margin:0 0 14px"><span id="ar-state">Drag to reorder, or type a new number.</span> Other Plex collections stay below these, A–Z.</p>
     <ol class="arrange" id="arrange"></ol>`;
   $$(".lib-titles [data-lib]").forEach((b) => (b.onclick = () => { setLib(b.dataset.lib); viewArrange(); }));
   const box = $("#arrange");
@@ -2139,7 +2139,7 @@ async function viewArrange() {
   function draw() {
     box.innerHTML = list.map((c, i) => `<li class="ar-row" data-id="${c.id}">
       <span class="ar-handle" title="Drag to move" aria-hidden="true"><svg width="14" height="20" viewBox="0 0 14 20" fill="currentColor"><circle cx="4" cy="4" r="1.6"/><circle cx="10" cy="4" r="1.6"/><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="4" cy="16" r="1.6"/><circle cx="10" cy="16" r="1.6"/></svg></span>
-      <span class="ar-num">${i + 1}</span>
+      <button type="button" class="ar-num" aria-label="${esc(c.rule.name)} is number ${i + 1}. Type a new number">${i + 1}</button>
       <span class="ar-art" style="background:linear-gradient(180deg,hsl(${nameHue(c.rule.name)} 70% 48%),hsl(${(nameHue(c.rule.name) + 20) % 360} 60% 14%))"><img alt="" loading="lazy" draggable="false" src="/api/collections/${c.id}/poster?v=${Math.round(c.last_run || 0)}" onerror="this.remove()"></span>
       <span class="ar-name">${esc(c.rule.name)}</span>
       <span class="ar-mv"><button type="button" class="icon-link" data-mv="-1" ${i === 0 ? "disabled" : ""} aria-label="Move ${esc(c.rule.name)} up">${svg('<path d="M12 19V5M6 11l6-6 6 6"/>', 16, 2.2)}</button>
@@ -2156,11 +2156,45 @@ async function viewArrange() {
     draw(); markDirty();
     box.querySelector(`[data-id="${list[j].id}"] [data-mv="${b.dataset.mv}"]`)?.focus();
   });
+  // Click a number to type a new one: Enter or clicking away moves the row, Esc leaves it.
+  const rowOf = (id) => box.querySelector(`.ar-row[data-id="${id}"]`);
+  box.addEventListener("click", (e) => {
+    const num = e.target.closest("button.ar-num"); if (!num) return;
+    const id = num.closest(".ar-row").dataset.id, from = list.findIndex((c) => String(c.id) === id);
+    const input = document.createElement("input");
+    Object.assign(input, { type: "text", inputMode: "numeric", enterKeyHint: "done", autocomplete: "off", maxLength: 4, className: "ar-num", value: from + 1 });
+    input.setAttribute("aria-label", `New number for ${list[from].rule.name}, 1 to ${list.length}`);
+    num.replaceWith(input);
+    input.focus(); input.select();
+    let over = false;
+    const finish = (keep, refocus) => {
+      if (over) return;
+      over = true;
+      const typed = input.value.trim();
+      const to = keep && /^\d+$/.test(typed) ? Math.min(Math.max(Number(typed), 1), list.length) - 1 : from;
+      if (to === from) input.replaceWith(num);
+      else {
+        list.splice(to, 0, list.splice(from, 1)[0]);
+        draw(); markDirty();
+        rowOf(id).classList.add("moved");
+        rowOf(id).scrollIntoView({ block: "center" });
+      }
+      if (refocus) $(".ar-num", rowOf(id)).focus({ preventScroll: true });
+    };
+    input.onblur = () => finish(true, false);
+    input.onkeydown = (ev) => {
+      if (ev.key !== "Enter" && ev.key !== "Escape") return;
+      ev.preventDefault();
+      finish(ev.key === "Enter", true);
+    };
+  });
   // Pointer-based dragging works for mouse and touch alike.
   box.addEventListener("pointerdown", (e) => {
     const handle = e.target.closest(".ar-handle"); if (!handle) return;
     e.preventDefault();
-    const row = handle.closest(".ar-row");
+    const { id } = handle.closest(".ar-row").dataset;
+    $("input.ar-num", box)?.blur();  // finish typing first: that can redraw the list
+    const row = rowOf(id);
     row.classList.add("dragging");
     // Listen on window: moving the row in the page would drop pointer capture.
     const move = (ev) => {

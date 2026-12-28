@@ -8,6 +8,7 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
   <!-- app: link=#/ label="Go to Collections" icon=refresh title="See what changed" text="Collections that changed show a small +4 −4 after a build. Click it to see which titles came and went." -->
 - **Shelfwise asks before changing a collection it didn't make.** If Plex already has one with the same name, from Kometa or made by hand, you choose whether to take it over or leave it alone. Before, it was changed without asking. The original is saved first, and **Restore original** in the collection's ⋯ menu puts it back. Scheduled builds never take one over, and Plex smart collections are always left alone.
   <!-- app: link=#/ label="Go to Collections" icon=backup title="Asks before taking over" text="If Plex already has a collection with the same name, Shelfwise asks first and saves the original, so you can restore it." -->
+- **Type a number to arrange.** On the Arrange page, click a collection's number and type a new one to move it there. Handy for long lists. Dragging and the arrows still work.
 - **Fixed: the preview said "since the last build"** for collections Shelfwise had never built.
 - **Fixed: new installs on Unraid were set to New York time.** Shelfwise now uses your server's own time zone. If you installed it before this and builds run at the wrong hour, edit the Shelfwise template and change **TZ** under the advanced settings, or remove it.
 - **Fixed: new installs showed "Updated to…"** and the news window on the first visit.
