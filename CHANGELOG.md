@@ -19,6 +19,7 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 - **Type a number to arrange.** On the Arrange page, click a collection's number and type a new one to move it there. Handy for long lists. Dragging and the arrows still work.
 - **Fixed: the preview said "since the last build"** for collections Shelfwise had never built.
 - **Fixed: new installs on Unraid were set to New York time.** Shelfwise now uses your server's own time zone. If you installed it before this and builds run at the wrong hour, edit the Shelfwise template and change **TZ** under the advanced settings, or remove it.
+- **Demo mode looks more like the real thing.** Its made-up movies now have illustrated posters.
 - **Fixed: new installs showed "Updated to…"** and the news window on the first visit.
 
 ## 0.5.0 (2026-12-27)

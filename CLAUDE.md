@@ -21,6 +21,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 | `app/backend.py` | Backend base class and the saved library cache in `/config/cache/library` |
 | `app/plex_backend.py` | Plex: apply (add/remove/order), `plan_moves`, posters, collections |
 | `app/demo_backend.py` | Fake server for `DEMO=true` |
+| `app/demo_posters.py` | Made-up movie posters for demo mode and the GitHub screenshots. The adjective in a title picks the colors, the noun picks the scene. No real posters in the repo: they belong to the studios |
 | `app/media.py` | Item model, sorts (`sort_items`), filters |
 | `app/sources/` | `external.py` (TMDB, Trakt, MDBList with paging), `imdb.py`, `letterboxd.py`, `trakt_auth.py`, `mediux.py` |
 | `app/starter_packs.py` | Starter packs and the Kometa defaults mapping |
@@ -72,7 +73,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
   1. Date the version in `CHANGELOG.md`.
   2. Add a `<Changes>` entry to `unraid/shelfwise.xml`.
   3. Update the versions table in `README.md`.
-  4. Point the `<Screenshot>` lines in `unraid/shelfwise.xml` at the newest `docs/*-vN.png` files if the UI changed (now `-v3`). Keep the previous set for one more release, because Community Apps keeps using the old links until it refreshes.
+  4. Point the `<Screenshot>` lines in `unraid/shelfwise.xml` at the newest `docs/*-vN.png` files if the UI changed (now `-v3`; the README already uses `-v4`, so switch at the next release). Keep the previous set for one more release, because Community Apps keeps using the old links until it refreshes.
   5. Give the owner the release text.
 
   The owner then publishes at github.com/chdrummer/shelfwise/releases/new: tag `vX.Y.Z` ("Create new tag on publish"), title "Shelfwise X.Y.Z". Afterwards, Claude checks the tag build with `gh`.

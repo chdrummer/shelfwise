@@ -1,7 +1,6 @@
 """A fake Plex server so the UI can be tried without touching a real library."""
 from __future__ import annotations
 
-import hashlib
 import random
 import time
 from typing import Optional
@@ -130,37 +129,18 @@ class DemoBackend(Backend):
         return self._collections.pop((str(lib_key), title), None) is not None
 
     def image(self, path, width: int = 300):
-        """Pretend posters, drawn with Pillow so poster generation works in demo mode."""
-        import colorsys
-        import io as _io
+        """Made-up posters, drawn with Pillow so poster generation works in demo mode."""
+        import io
 
-        from PIL import Image, ImageDraw
-
-        from . import posters
+        from . import demo_posters
 
         key = path.rsplit("/", 1)[-1]
         item = next((i for lst in self._items.values() for i in lst if i.key == key), None)
-        title = item.title if item else "Poster"
-        hue = int(hashlib.md5(title.encode()).hexdigest()[:2], 16) / 256
-        top = tuple(int(c * 255) for c in colorsys.hls_to_rgb(hue, 0.45, 0.55))
-        bot = tuple(int(c * 255) for c in colorsys.hls_to_rgb((hue + 0.1) % 1, 0.12, 0.6))
-        w, h = 400, 600
-        img = posters.gradient(w, h, top, bot)
-        d = ImageDraw.Draw(img)
-        acc = tuple(int(c * 255) for c in colorsys.hls_to_rgb((hue + 0.5) % 1, 0.7, 0.7))
-        r = 95 + int(hashlib.md5(title.encode()).hexdigest()[2:4], 16) % 40
-        d.ellipse([w // 2 - r, 190 - r, w // 2 + r, 190 + r], fill=acc)
-        f = posters.font("classic", 44)
-        y = 360
-        for word in title.split():
-            d.text(((w - f.getlength(word)) / 2, y), word, font=f, fill=(255, 255, 255))
-            y += 52
-        if item:
-            sf = posters.font("modern", 22)
-            d.text(((w - sf.getlength(str(item.year))) / 2, h - 50), str(item.year), font=sf, fill=(230, 230, 230))
-        img = img.resize((width, int(width * 1.5)))
-        buf = _io.BytesIO()
-        img.save(buf, "JPEG", quality=85)
+        img = demo_posters.draw(item.title, item.year, item.actors) if item else demo_posters.draw("Poster", "", [])
+        if width != img.width:
+            img = img.resize((width, int(width * 1.5)))
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=88)
         return buf.getvalue(), "image/jpeg"
 
     def plex_collections(self, lib_key):

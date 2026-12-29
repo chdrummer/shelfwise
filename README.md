@@ -10,7 +10,7 @@
 
 <p align="center"><a href="#install-on-unraid">Install</a> · <a href="#sources">Sources</a> · <a href="#coming-from-kometa">Coming from Kometa</a> · <a href="CHANGELOG.md">Changelog</a></p>
 
-![Collections page](docs/collections-v3.png)
+![Collections page](docs/collections-v4.png)
 
 > [!WARNING]
 > **Shelfwise is in early development. Use it at your own risk.** Things may change or break between updates.
@@ -50,7 +50,7 @@
 
 | Start a collection | Live preview while you edit | On your phone |
 | --- | --- | --- |
-| ![New collection](docs/new-collection-v3.png) | ![Editor with preview](docs/editor-v3.png) | ![Phone](docs/mobile-v3.png) |
+| ![New collection](docs/new-collection-v4.png) | ![Editor with preview](docs/editor-v4.png) | ![Phone](docs/mobile-v4.png) |
 
 ## Install on Unraid
 
