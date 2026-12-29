@@ -13,6 +13,15 @@
   <WebUI>http://[IP]:[PORT:8765]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/chdrummer/shelfwise/main/unraid/shelfwise.xml</TemplateURL>
   <Changes>
+### 0.6.0 (2026-12-29)
+- See what each build added to and removed from your collections
+- New starter packs: TV networks (HBO, NBC, BBC…) and anime, for movies and shows
+- Asks before changing a collection it didn't make, and can put the original back
+- Newest and oldest release first now use the full release date, not just the year
+- Type a number on the Arrange page to move a collection there
+- HBO Max, Starz and Showtime in the Streaming services pack
+- Radarr and Sonarr upgrades no longer rebuild collections, and new episodes rebuild far fewer
+- Fixed: new installs were set to New York time. If builds run at the wrong hour, change or remove TZ in the template
 ### 0.5.0 (2026-12-27)
 - Select several collections to build, restyle, reschedule, pause or delete together
 - The logo lights up while anything is building, and your server's name opens a details panel
@@ -50,9 +59,9 @@
   <Requires>A Plex Media Server you can sign in to.</Requires>
   <Icon>https://raw.githubusercontent.com/chdrummer/shelfwise/main/app/static/icon.png</Icon>
   <ExtraParams/>
-  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/collections-v3.png</Screenshot>
-  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/new-collection-v3.png</Screenshot>
-  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/editor-v3.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/collections-v4.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/new-collection-v4.png</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/chdrummer/shelfwise/main/docs/editor-v4.png</Screenshot>
   <Description>The easy way to build and manage Plex collections. Sign in with Plex, pick starter packs, preview before building, and import your Kometa config.</Description>
   <Config Name="Web UI port" Target="8765" Default="8765" Mode="tcp" Description="Port for the Shelfwise web interface." Type="Port" Display="always" Required="true" Mask="false">8765</Config>
   <Config Name="Config" Target="/config" Default="/mnt/user/appdata/shelfwise" Mode="rw" Description="Where Shelfwise keeps its settings and collection rules." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/shelfwise</Config>
