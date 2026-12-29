@@ -184,6 +184,7 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
     streaming = _streaming_pack(backend, lib, settings, noun, has_tmdb)
     if streaming:
         out.append(streaming)
+    out.append(_anime_pack(lib, opts, noun, has_tmdb))
 
     from .seasons import PRESETS
     out.append({
@@ -266,6 +267,26 @@ APPLE_TV = 350  # the service; a store with nearly the same name only sells and 
 PRETTY = {"Disney Plus": "Disney+", "Apple TV Plus": "Apple TV+", "Paramount Plus": "Paramount+",
           "Paramount Plus Essential": "Paramount+", "Amazon Prime Video": "Prime Video", "Peacock Premium": "Peacock",
           "Paramount Plus Premium": "Paramount+"}
+
+
+def _anime_pack(lib, opts: dict, noun: str, has_tmdb: bool) -> dict:
+    """Plex files most anime under plain Animation, so TMDB decides: animated, tagged anime and made in Japanese."""
+    def tmdb(**kw):
+        return {"type": "tmdb", "list": "discover", "genres": ["animation"], "keywords": ["anime"], "language": "ja", **kw}
+    # some Plex agents do have an Anime genre: those count too
+    tagged = [{"type": "plex", "filters": {"genres": [g["name"]]}} for g in opts["genres"]
+              if str(g["name"]).strip().lower() == "anime"]
+    return {
+        "id": "anime", "title": "Anime",
+        "description": f"All the anime {noun.lower()} you own, plus the most popular and top rated ones.",
+        "needs": None if has_tmdb else "Add a TMDB API key in Settings to use this pack.",
+        "rules": [
+            _rule(lib, f"Anime {noun}", tagged + [tmdb(sort="popularity", limit=2000)], sort="rating_desc"),
+            _rule(lib, f"Popular Anime {noun}", [tmdb(sort="popularity", limit=500)], sort="source", limit=100),
+            _rule(lib, f"Top Rated Anime {noun}", [tmdb(sort="rating", min_votes=100, limit=500)],
+                  sort="source", limit=100, schedule="weekly"),
+        ],
+    }
 
 
 def _plain(name: str) -> str:
