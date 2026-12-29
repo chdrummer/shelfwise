@@ -3,6 +3,7 @@
 Radarr/Sonarr call /api/webhook/<token> ("Connect" -> Webhook). Shelfwise waits a moment for
 Plex to pick the file up, finds the title in Plex, and rebuilds only the collections that
 should now include it. If Plex hasn't added it yet, it tries again a few times.
+Upgrades (a better file for something already there) are skipped: the title is in Plex already.
 """
 from __future__ import annotations
 
@@ -88,9 +89,12 @@ def receive(payload: dict) -> dict:
     if info.get("test"):
         _log({"app": info["app"], "title": "Test from " + info["app"], "result": "Connected"})
         return {"ok": True, "queued": False, "note": "Test received."}
+    if info["upgrade"]:
+        log.info("%s upgraded the file of '%s'; nothing to rebuild", info["app"], info["title"])
+        return {"ok": True, "queued": False, "note": "Ignored (an upgrade of a file that was already there)."}
     now = time.time()
     with _lock:
-        # the same title imported twice (several episodes, upgrades) is handled once
+        # the same title imported twice (several episodes) is handled once
         for p in _pending:
             if p["kind"] == info["kind"] and set(p["ids"].items()) & set(info["ids"].items()):
                 p["due"] = max(p["due"], now + FIRST_WAIT)

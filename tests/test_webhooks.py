@@ -77,3 +77,20 @@ def test_webhook_skips_ui_password(client, monkeypatch):
     path = webhooks.token()
     assert client.get("/api/webhooks").status_code == 401
     assert client.post(f"/api/webhook/{path}", json={"eventType": "Test"}).status_code == 200
+
+
+def test_upgrades_are_skipped_but_new_imports_are_not(client):
+    webhooks._pending.clear()
+    movie = {"tmdbId": 603, "title": "The Matrix"}
+    before = webhooks.history()
+    for payload in ({"movie": movie}, {"series": {"tvdbId": 81189, "title": "Breaking Bad"}}):
+        r = webhooks.receive({"eventType": "Download", "isUpgrade": True, **payload})
+        assert r["queued"] is False and "upgrade" in r["note"]
+    assert webhooks.pending() == [] and webhooks.history() == before
+    assert webhooks.receive({"eventType": "Download", "isUpgrade": False, "movie": movie})["queued"]
+    assert webhooks.receive({"eventType": "Download", "series": {"tvdbId": 81189, "title": "Breaking Bad"}})["queued"]
+    # an upgrade right after a new import doesn't cancel or delay that import
+    due = [p["due"] for p in webhooks.pending()]
+    webhooks.receive({"eventType": "Download", "isUpgrade": True, "movie": movie})
+    assert [p["due"] for p in webhooks.pending()] == due
+    webhooks._pending.clear()

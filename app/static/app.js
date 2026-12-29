@@ -2480,7 +2480,7 @@ async function hookSettings(box) {
     <details class="hook-how"><summary class="small">How to set it up in Radarr and Sonarr</summary>
       <ol class="small muted">
         <li>In Radarr (and Sonarr), go to <b>Settings → Connect → +</b> and choose <b>Webhook</b>.</li>
-        <li>Name it ${esc(APP())}. Tick <b>On Import</b> (Radarr calls it On File Import) and <b>On Upgrade</b>. Leave the rest off.</li>
+        <li>Name it ${esc(APP())}. Tick <b>On Import</b> (some versions call it On File Import) and leave the rest off.</li>
         <li>Paste the URL above, keep <b>Method: POST</b>, and click <b>Test</b>. It shows up below as “Connected”.</li>
         <li>Click <b>Save</b>.</li>
       </ol>
