@@ -2475,7 +2475,7 @@ async function hookSettings(box) {
   try { info = await api("GET", "/api/webhooks"); } catch (e) { box.innerHTML = `<p class="small danger">${esc(e.message)}</p>`; return; }
   const url = `${location.origin}${info.path}`;
   const hist = info.history || [];
-  box.innerHTML = `<p class="small muted" style="margin:0 0 10px">When Radarr or Sonarr imports a movie or show, ${esc(APP())} waits for Plex to add it, then rebuilds only the collections it belongs in. No need to wait for the next scheduled build.</p>
+  box.innerHTML = `<p class="small muted" style="margin:0 0 10px">When Radarr or Sonarr imports a movie or show, ${esc(APP())} waits for Plex to add it, then rebuilds only the collections it belongs in. No need to wait for the next scheduled build. New episodes of shows you already have only rebuild collections like Recently Added.</p>
     <label class="field"><span>Webhook URL</span><div class="row" style="gap:8px"><input type="text" id="hook-url" value="${esc(url)}" readonly style="flex:1;font-family:ui-monospace,Menlo,monospace;font-size:13px"><button type="button" id="hook-copy">Copy</button></div></label>
     <details class="hook-how"><summary class="small">How to set it up in Radarr and Sonarr</summary>
       <ol class="small muted">

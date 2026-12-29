@@ -4,6 +4,7 @@ Radarr/Sonarr call /api/webhook/<token> ("Connect" -> Webhook). Shelfwise waits 
 Plex to pick the file up, finds the title in Plex, and rebuilds only the collections that
 should now include it. If Plex hasn't added it yet, it tries again a few times.
 Upgrades (a better file for something already there) are skipped: the title is in Plex already.
+A new episode of a show skips the collections that have the show, except the ones about time.
 """
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ FIRST_WAIT = 60                    # seconds before the first look in Plex
 RETRY_AFTER = (120, 420, 1200)     # then 2, 7 and 20 more minutes
 LOG_SIZE = 25
 IMPORT_EVENTS = {"download", "moviefileimported", "episodefileimported"}
+AIRING_LISTS = {"on_the_air", "airing_today"}  # TMDB lists that move along with new episodes
 
 _lock = threading.Lock()
 _pending: list[dict] = []
@@ -132,11 +134,32 @@ def _item(backend, lib_key: str, item_key: str):
     return None
 
 
-def affected(backend, lib_key: str, item_key: str) -> list[int]:
-    """Collections in this library whose rules now include the item."""
+def about_time(rule: dict) -> bool:
+    """Recently added, on the air…: a new episode can matter even if the show is in it already."""
+    if rule.get("sort") == "added_desc":
+        return True
+    srcs = rule.get("sources") or []
+    if any(f.get("added_within_days") for f in [rule.get("filters") or {}] + [s.get("filters") or {} for s in srcs]):
+        return True
+    return any(s.get("type") == "tmdb" and s.get("list") in AIRING_LISTS for s in srcs)
+
+
+def _has_it(backend, rule: dict, item_key: str) -> bool:
+    """Is it in the collection in Plex right now?"""
+    try:
+        return item_key in (backend.collection_keys(str(rule["library"]), rule["name"]) or [])
+    except Exception:
+        return False  # not sure, so check the rule properly
+
+
+def affected(backend, lib_key: str, item_key: str) -> tuple[list[int], int]:
+    """(collections in this library to rebuild for the item, how many were left alone because the
+    show is in them already). A new show isn't in any yet, so it still reaches all of its collections."""
     settings = rules.settings_dict()
     item = _item(backend, lib_key, item_key)
-    out = []
+    lib = backend.library(lib_key)
+    is_show = lib is not None and lib.type == "show"
+    out, already = [], 0
     for row in db.list_collections():
         r = row["rule"]
         if str(r.get("library")) != lib_key or r.get("draft") or not r.get("enabled", True):
@@ -150,13 +173,16 @@ def affected(backend, lib_key: str, item_key: str) -> list[int]:
             from .media import matches
             if item is not None and not any(matches(item, x.get("filters") or {}) for x in srcs):
                 continue
+        if is_show and not about_time(r) and _has_it(backend, r, item_key):
+            already += 1
+            continue
         try:
             res = rules.resolve(r, backend, settings)
         except Exception:
             continue
         if any(i.key == item_key for i in res.items):
             out.append(row["id"])
-    return out
+    return out, already
 
 
 def process_due(backend, now: Optional[float] = None) -> int:
@@ -180,8 +206,11 @@ def process_due(backend, now: Optional[float] = None) -> int:
         with _lock:
             _pending.remove(p)
         cids: list = []
+        already = 0
         for lib_key, item_key in found:
-            cids += [c for c in affected(backend, lib_key, item_key) if c not in cids]
+            more, had = affected(backend, lib_key, item_key)
+            cids += [c for c in more if c not in cids]
+            already += had
         if cids:
             # Don't send missing titles here: each one that arrived would trigger the next batch,
             # and the "at most, per build" limit would mean nothing.
@@ -193,7 +222,8 @@ def process_due(backend, now: Optional[float] = None) -> int:
                             + (f" ({errors} failed)" if errors else ""), "collections": cids})
         else:
             _log({"app": p["app"], "title": p["title"], "year": p["year"],
-                  "result": "In Plex; no collection includes it"})
+                  "result": "New episode; the show's collections already have it" if already
+                            else "In Plex; no collection includes it"})
         handled += 1
     return handled
 

@@ -15,6 +15,7 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
   <!-- app: link=#/ label="Go to Collections" icon=list title="Release order, done right" text="Newest and oldest release first now use the full release date, not just the year. Your collections switch at their next build." -->
 - **HBO Max, Starz and Showtime** are in the Streaming services starter pack. HBO Max had dropped out when it changed its name back from Max. Showtime only shows up where TMDB still lists it: its own service has closed.
 - **Fixed: file upgrades in Radarr and Sonarr rebuilt collections.** Only new imports do that now. You don't need to change anything in Radarr or Sonarr.
+- **New episodes rebuild less.** A new episode of a show you already have now only rebuilds collections about time, like Recently Added or On the air. The others already have the show, so they're left alone. New shows still go into all of their collections right away.
 - **Fixed: the editor said "null"** for collections with no order set, like Emmy Winners. It now says "Plex's order".
 - **Type a number to arrange.** On the Arrange page, click a collection's number and type a new one to move it there. Handy for long lists. Dragging and the arrows still work.
 - **Fixed: the preview said "since the last build"** for collections Shelfwise had never built.

@@ -94,3 +94,41 @@ def test_upgrades_are_skipped_but_new_imports_are_not(client):
     webhooks.receive({"eventType": "Download", "isUpgrade": True, "movie": movie})
     assert [p["due"] for p in webhooks.pending()] == due
     webhooks._pending.clear()
+
+
+def test_new_episode_only_rebuilds_collections_about_time(client):
+    b = _backend(client)
+    lib = next(l for l in b.libraries() if l.type == "show")
+    show = next(i for i in b.all_items(lib.key) if i.tvdb and i.genres)
+    show.added_at = time.time()
+    genre = [{"type": "plex", "filters": {"genres": [show.genres[0]]}}]
+    ids = {n: client.post("/api/collections", json={"rule": {"name": n, "library": lib.key, **r}}).json()["id"]
+           for n, r in {"Genre": {"sources": genre}, "Newest": {"sources": genre, "sort": "added_desc"},
+                        "Last 30 days": {"sources": [{"type": "plex", "filters": {"added_within_days": 30}}]}}.items()}
+
+    def episode():
+        """Which collections one more episode rebuilds."""
+        webhooks._pending.clear()
+        before = {n: db.get_collection(i)["last_run"] for n, i in ids.items()}
+        webhooks.receive({"eventType": "Download", "series": {"tvdbId": int(show.tvdb), "title": show.title}})
+        time.sleep(0.02)
+        assert webhooks.process_due(b, now=time.time() + 3600) == 1
+        return {n for n, i in ids.items() if db.get_collection(i)["last_run"] != before[n]}
+
+    assert episode() == set(ids)  # a new show: it isn't in any of them yet
+    assert episode() == {"Newest", "Last 30 days"}
+    b._collections[(lib.key, "Genre")].remove(show.key)  # e.g. a filter it only matches now
+    assert episode() == set(ids)
+    for n in ("Newest", "Last 30 days"):
+        client.delete(f"/api/collections/{ids.pop(n)}")
+    assert episode() == set()
+    assert webhooks.history()[0]["result"] == "New episode; the show's collections already have it"
+
+
+def test_which_collections_are_about_time():
+    yes = [{"sort": "added_desc"}, {"filters": {"added_within_days": 7}},
+           {"sources": [{"type": "plex", "filters": {"added_within_days": 30}}]},
+           {"sources": [{"type": "tmdb", "list": "on_the_air"}]}, {"sources": [{"type": "tmdb", "list": "airing_today"}]}]
+    no = [{"sort": "release_desc", "sources": [{"type": "tmdb", "list": "popular"}]},
+          {"sort": None, "filters": {"genres": ["Drama"]}, "sources": [{"type": "plex", "filters": {"unwatched": True}}]}]
+    assert all(webhooks.about_time(r) for r in yes) and not any(webhooks.about_time(r) for r in no)
