@@ -2618,6 +2618,8 @@ function renderImport(res) {
 // "What's new" after an update
 // ---------------------------------------------------------------------------
 const NEWS_ICONS = {
+  stack: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 12.5 9 5 9-5"/>',
+  home: '<path d="M4 11 12 4l8 7"/><path d="M6 9.5V20h12V9.5"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>',
   franchise: '<rect x="2" y="7" width="6" height="13" rx="1.2"/><rect x="9" y="4" width="6" height="16" rx="1.2"/><rect x="16" y="9" width="6" height="11" rx="1.2"/>',
   poster: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="m8 15 3-3 2 2 3-4"/>',

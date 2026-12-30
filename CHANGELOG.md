@@ -5,7 +5,7 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 ## 0.7.0 (unreleased)
 
 - **Home screen.** A new page to choose which rows show on your Plex Home screen and drag them into order, with a preview that changes as you go. Add your collections by their posters, move or hide Plex's own rows, and choose who sees each one: everyone, only you or only friends. Collections that come back, like Christmas every year, return to the spot you gave them. Open it from the ⋯ menu on the Collections page. Showing collections on Home needs a Plex Pass.
-  <!-- app: link=#/home-screen label="Open Home screen" icon=stack title="Arrange your Plex Home screen" text="Pick the rows on your Plex Home screen, drag them into order and see how it will look before you save." -->
+  <!-- app: link=#/home-screen label="Open Home screen" icon=home title="Arrange your Plex Home screen" text="Pick the rows on your Plex Home screen, drag them into order and see how it will look before you save." -->
 - **Other websites can't send commands to Shelfwise.** Before, a bad website open in your browser could have changed things in Shelfwise without you noticing, like disconnecting Plex. Changes are now only accepted from Shelfwise's own pages. Scripts, Radarr and Sonarr keep working as before.
 - **Quicker when Plex is off.** Pages no longer hang while your Plex server is switched off or can't be reached. If Shelfwise starts before Plex does, it says so and opens by itself once Plex answers, instead of asking you to sign in again.
 - **Fixed: Save and build with Plex off.** The collection was saved, but you only saw an error. Now it says it's saved but not built yet, and tries again by itself later.

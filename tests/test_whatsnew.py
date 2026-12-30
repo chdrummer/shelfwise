@@ -108,3 +108,12 @@ def test_a_new_install_has_no_news_once_plex_is_connected(client, monkeypatch):
 def test_the_unraid_template_leaves_the_time_zone_to_unraid():
     xml = open("unraid/shelfwise.xml").read()
     assert 'Target="TZ"' not in xml and "America/New_York" not in xml
+
+
+def test_every_icon_exists():
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    js = (root / "app/static/app.js").read_text().split("const NEWS_ICONS = {")[1].split("\n};")[0]
+    known = set(re.findall(r"^  (\w+):", js, re.M))
+    assert set(re.findall(r"<!-- app:.*?icon=(\w+)", (root / "CHANGELOG.md").read_text())) <= known
