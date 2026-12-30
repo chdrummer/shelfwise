@@ -380,7 +380,8 @@ class PlexBackend(Backend):
         out = []
         for i in range(0, len(keys), 100):  # keep URLs short
             out.extend(self.server.fetchItems([int(k) for k in keys[i:i + 100]]))
-        return out
+        place = {str(k): n for n, k in enumerate(keys)}  # Plex may answer in an order of its own
+        return sorted(out, key=lambda o: place.get(str(o.ratingKey), len(place)))
 
     def _search_json(self, lib_key: str, sec, adv: dict) -> list[Item]:
         """Let Plex do the filtering, read results as JSON and reuse cached items where we can."""
@@ -437,7 +438,10 @@ class PlexBackend(Backend):
             if not want:
                 return {"status": "empty", "message": "Nothing matched, so no collection was created."}
             progress.report(35, "Adding titles")
-            first = self._fetch(want[:ADD_AT_ONCE])
+            started = time.time()
+            # In a chosen order: start with one title and switch to custom order before adding the rest,
+            # so Plex can keep them in the order they arrive. Moving them afterwards takes a request each.
+            first = self._fetch(want[:1 if rule.get("sort") else ADD_AT_ONCE])
             half_made: list = []
 
             def already_there():
@@ -450,7 +454,13 @@ class PlexBackend(Backend):
             if half_made:
                 col = half_made[0]
                 have = set(self.collection_keys_for(col))
+            if rule.get("sort"):
+                try:
+                    self._patiently(title, lambda: col.sortUpdate("custom"))
+                except Exception as e:  # _set_order tries again
+                    log.info("Couldn't switch '%s' to custom order before filling it: %s", title, e)
             self._add(col, [k for k in want if k not in have])
+            filled = time.time()
             progress.report(60)
             added = len(want)
             created = True
@@ -478,6 +488,9 @@ class PlexBackend(Backend):
             self._patiently(title, lambda: col.addLabel(config.MANAGED_LABEL))
 
         ordered = self._set_order(col, want) if rule.get("sort") else True
+        if created:
+            log.info("Created '%s': added %d titles in %.0f seconds, put them in order in %.0f seconds",
+                     title, len(want), filled - started, time.time() - filled)
 
         mode = {"default": -1, "hide": 0, "hide_items": 1, "show_items": 2}.get(rule.get("collection_mode") or "")
         if mode is not None and getattr(col, "collectionMode", None) != mode:

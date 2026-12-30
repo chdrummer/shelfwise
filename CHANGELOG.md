@@ -2,6 +2,10 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
 
+## 0.6.1 (unreleased)
+
+- **Trying a faster way to make big new collections.** Titles are now added in the right order from the start, so there should be fewer to move afterwards. The log says how long each new collection took.
+
 ## 0.6.0 (2026-12-29)
 
 - **See what each build changed.** Collections that changed show a small **+4 −4** next to their title count until their next build. Click it for the posters that were added and removed, and earlier builds below. After a batch, "5 changed" in the message lists just those collections. For your nightly builds, open the panel under your server's name and click **Changed**. It keeps the last 10 changes per collection, starting with the first build after this update.
