@@ -924,3 +924,18 @@ input[type=text].ar-num { width: 44px; padding: 0; border: 0; background: var(--
   .hs-pick { grid-template-columns: repeat(3, minmax(0, 1fr)); max-height: 46vh; }
   .modal.wide { padding: 14px 14px 90px; }
 }
+
+/* Ticking several lists in a source */
+.mdb-row { cursor: pointer; justify-content: flex-start; min-height: 52px; background: var(--soft); }
+.mdb-row:hover { background: rgba(255,255,255,.1); }
+.mdb-row:has(input:checked) { background: rgba(255,107,74,.13); }
+.mdb-row:has(input:disabled) { cursor: default; opacity: .55; }
+.mdb-row:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mdb-row input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); cursor: inherit; }
+.mdb-row > span:not(.badge) { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.tick-foot { display: flex; align-items: center; gap: 12px; margin-top: 12px; }
+.tick-foot small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.add-ticked { flex: none; background: rgba(255,107,74,.18); color: var(--accent-soft); font-weight: 600; }
+.add-ticked:hover { background: rgba(255,107,74,.28); }
+.add-ticked:disabled { background: var(--soft); color: var(--muted); }
+.source .pill.on { background: rgba(255,255,255,.17); color: var(--text); font-weight: 600; }

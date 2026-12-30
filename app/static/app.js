@@ -1581,6 +1581,46 @@ async function sendMissing(rule, count) {
 // ---------------------------------------------------------------------------
 // MDBList source picker
 // ---------------------------------------------------------------------------
+/* Lists with checkboxes, for adding several at once. The first one ticked goes into this source, the others
+   become sources of their own right after it. Ticks last while you search for more or switch tabs.
+   key(list or source), row(list): what a row says, make(list): the source for it, done(): after adding */
+const TICKED = new WeakMap();
+function listPicker(s, rule, { key, row, make, done }) {
+  if (!TICKED.has(s)) TICKED.set(s, new Map(key(s) ? [[key(s), null]] : []));  // null: the one it has now
+  const ticked = TICKED.get(s), changing = !!key(s);
+  const others = new Set(rule.sources.filter((x) => x !== s && x.type === s.type).map(key).filter(Boolean));
+  const drawFoot = (foot) => {
+    const n = ticked.size, names = [...ticked.values()].map((l) => (l ? l.name : s.name)).filter(Boolean);
+    foot.innerHTML = `<button type="button" class="add-ticked" ${n ? "" : "disabled"}>${n ? `${changing ? "Use" : "Add"} ${plural(n, "list")}` : "Add"}</button>
+      <small class="muted">${n ? esc(names.join(", ")) : "Tick one list, or several to add them together."}</small>`;
+    $("button", foot).onclick = () => {
+      const picks = [...ticked.values()];
+      const made = picks.filter(Boolean).map(make);
+      if (!picks.includes(null)) Object.assign(s, made.shift());
+      TICKED.delete(s);
+      rule.sources.splice(rule.sources.indexOf(s) + 1, 0, ...made);
+      done();
+    };
+  };
+  const draw = (box, foot, lists) => {
+    box.innerHTML = lists.length ? `<div class="mdb-lists">${lists.map((l, i) => {
+      const k = key(l), r = row(l), had = others.has(k);
+      return `<label class="mdb-row ${r.off ? "off" : ""}"><input type="checkbox" data-i="${i}" ${had || ticked.has(k) ? "checked" : ""} ${had || !k ? "disabled" : ""}>
+        <span><b>${esc(l.name)}</b><small>${esc([had && "Already added", ...r.about].filter(Boolean).join(" · "))}</small></span>${r.badge ? `<span class="badge">${r.badge}</span>` : ""}</label>`;
+    }).join("")}</div>` : '<p class="small muted">No lists found.</p>';
+    $$("input[data-i]", box).forEach((x) => (x.onchange = () => {
+      const l = lists[x.dataset.i];
+      if (!x.checked) ticked.delete(key(l));
+      else ticked.set(key(l), changing && key(l) === key(s) ? null : l);
+      drawFoot(foot);
+    }));
+    drawFoot(foot);
+  };
+  return { draw, drawFoot };
+}
+const chosenList = (name, about, open) => `<div class="mdb-chosen"><div><b>${esc(name)}</b><small>${esc(about)}</small></div>
+      <button type="button" class="ghost small" data-change>${open ? "Cancel" : "Change"}</button></div>`;
+
 function traktSource(body, s, rule, changed, rerender) {
   const m = S.meta;
   const signedIn = !!S.status.trakt_user || S.status.demo;
@@ -1601,15 +1641,17 @@ function traktSource(body, s, rule, changed, rerender) {
     pane = `<label class="field"><span>Trakt list or watchlist link</span><input type="url" data-f="url" value="${esc(s.url || "")}" placeholder="https://trakt.tv/users/name/lists/list-name"></label>${howMany}
       ${signedIn ? '<p class="small muted" style="margin:6px 0 0">Signed in, your own private lists work too.</p>' : ""}`;
   } else if (mode === "mine") {
-    pane = signedIn ? `<div data-lists><span class="spinner small-spin"></span></div>${howMany}` : needSignIn;
+    pane = !signedIn ? needSignIn : s.list_slug && !s._pick ? chosenList(s.name || s.list_slug, "From your Trakt lists") + howMany
+      : `${s.list_slug ? chosenList(s.name || s.list_slug, "From your Trakt lists", true) : ""}<div data-lists><span class="spinner small-spin"></span></div><div class="tick-foot" data-foot></div>`;
   } else {
     pane = signedIn ? `${mode === "recommendations" ? `<label class="field" style="max-width:220px"><span>How many (100 at most)</span><input type="number" min="1" max="100" data-f="limit" value="${s.limit || 100}"></label>` : howMany}
       <p class="small muted" style="margin:6px 0 0">${mode === "recommendations" ? "Trakt's picks for you, based on what you've watched and rated." : mode === "watchlist" ? "Everything on your Trakt watchlist, in your order." : "Everything in your Trakt collection."}</p>` : needSignIn;
   }
-  body.innerHTML = `<div class="row" style="gap:6px;margin-bottom:10px;flex-wrap:wrap">${tab("chart", "A chart")}${tab("url", "A list link")}${tab("recommendations", "For you")}${tab("watchlist", "My watchlist")}${tab("mine", "My lists")}</div>${pane}${needKey}`;
+  body.innerHTML = `<div class="row ${mode === "mine" && s.list_slug && !s._pick && signedIn ? "hidden" : ""}" style="gap:6px;margin-bottom:10px;flex-wrap:wrap">${tab("chart", "A chart")}${tab("url", "A list link")}${tab("recommendations", "For you")}${tab("watchlist", "My watchlist")}${tab("mine", "My lists")}</div>${pane}${needKey}`;
   $$("[data-mode]", body).forEach((b) => (b.onclick = () => {
     const k = b.dataset.mode;
-    for (const x of ["url", "chart", "personal", "list_slug", "name", "filters", "limit"]) delete s[x];
+    for (const x of ["url", "chart", "personal", "list_slug", "name", "filters", "limit", "_pick"]) delete s[x];
+    TICKED.delete(s);
     if (k === "chart") { s.chart = "trending"; s.limit = 50; }
     else if (k === "url") s.url = "";
     else if (k === "mine") s.list_slug = "";
@@ -1624,14 +1666,16 @@ function traktSource(body, s, rule, changed, rerender) {
     if (!Object.keys(s.filters).length) delete s.filters;
     changed();
   }, 400)));
-  if (mode === "mine" && signedIn) {
+  const change = $("[data-change]", body);
+  if (change) change.onclick = () => { s._pick = !s._pick; TICKED.delete(s); rerender(); };
+  if ($("[data-lists]", body)) {
     api("GET", "/api/trakt/lists").then((lists) => {
       const box = $("[data-lists]", body);
       if (!box) return;
-      box.innerHTML = lists.length ? `<div class="mdb-lists">${lists.map((l, i) => `<button type="button" class="mdb-row ${s.list_slug === l.slug ? "on" : ""}" data-i="${i}">
-        <span><b>${esc(l.name)}</b><small>${l.items != null ? `${l.items} items` : ""}${l.privacy && l.privacy !== "public" ? ` · ${esc(l.privacy)}` : ""}</small></span>${s.list_slug === l.slug ? '<span class="badge">Chosen</span>' : ""}</button>`).join("")}</div>`
-        : '<p class="small muted">You have no lists on Trakt yet.</p>';
-      $$(".mdb-row", box).forEach((b) => (b.onclick = () => { const l = lists[b.dataset.i]; s.list_slug = l.slug; s.name = l.name; rerender(); changed(); }));
+      if (!lists.length) { box.innerHTML = '<p class="small muted">You have no lists on Trakt yet.</p>'; return; }
+      listPicker(s, rule, { key: (x) => x.slug || x.list_slug, make: (l) => ({ type: "trakt", list_slug: l.slug, name: l.name }),
+        row: (l) => ({ about: [l.items != null && `${l.items} items`, l.privacy !== "public" && l.privacy] }),
+        done: () => { delete s._pick; rerender(); changed(); } }).draw(box, $("[data-foot]", body), lists);
     }).catch((e) => { const box = $("[data-lists]", body); if (box) box.innerHTML = `<p class="small danger">${esc(e.message)}</p>`; });
   }
 }
@@ -1681,39 +1725,34 @@ function mdbSource(body, s, rule, onPick) {
   s._mode = s._mode || (s.url ? "chosen" : hasKey ? "mine" : "link");
   const tab = (k, label) => `<button type="button" class="pill ${s._mode === k ? "on" : ""}" data-mode="${k}">${label}</button>`;
   body.innerHTML = `
-    ${s.name && s.url ? `<div class="mdb-chosen"><div><b>${esc(s.name)}</b><small>${esc(s.url.replace("https://mdblist.com/lists/", ""))}</small></div>
-      <button type="button" class="ghost small" data-mode="${hasKey ? "mine" : "link"}">Change</button></div>` : ""}
+    ${s.name && s.url ? chosenList(s.name, s.url.replace("https://mdblist.com/lists/", ""), s._mode !== "chosen") : ""}
     <div class="${s.name && s.url && s._mode === "chosen" ? "hidden" : ""}">
       ${hasKey ? `<div class="row" style="gap:6px;margin-bottom:10px">${tab("mine", "My lists")}${tab("search", "Search")}${tab("link", "Paste a link")}</div>` : ""}
       <div data-pane></div>
     </div>`;
   $$("[data-mode]", body).forEach((b) => (b.onclick = () => { s._mode = b.dataset.mode; mdbSource(body, s, rule, onPick); }));
+  const change = $("[data-change]", body);
+  if (change) change.onclick = () => { s._mode = s._mode !== "chosen" ? "chosen" : hasKey ? "mine" : "link"; TICKED.delete(s); mdbSource(body, s, rule, onPick); };
   const pane = $("[data-pane]", body);
-  const rows = (lists) => {
-    if (!lists.length) return '<p class="small muted">No lists found.</p>';
-    return `<div class="mdb-lists">${lists.map((l, i) => {
-      const off = lib && l.mediatype !== "mixed" && l.mediatype !== lib.type;
-      return `<button type="button" class="mdb-row ${off ? "off" : ""}" data-i="${i}" ${l.url || l.id ? "" : "disabled"}>
-        <span><b>${esc(l.name)}</b><small>${l.user ? `by ${esc(l.user)} · ` : ""}${l.items != null ? `${l.items} items` : ""}${l.dynamic ? " · updates itself" : ""}</small></span>
-        <span class="badge">${l.mediatype === "show" ? "TV" : l.mediatype === "movie" ? "Movies" : "Mixed"}</span></button>`;
-    }).join("")}</div>${lib && lists.some((l) => l.mediatype !== "mixed" && l.mediatype !== lib.type) ? `<p class="small muted" style="margin:6px 0 0">Dimmed lists are for ${lib.type === "movie" ? "TV" : "movies"}, so nothing from them would match this library.</p>` : ""}`;
-  };
-  const wire = (lists) => $$(".mdb-row", pane).forEach((b) => (b.onclick = () => {
-    const l = lists[b.dataset.i];
-    s.url = l.url || ""; s.list_id = l.id; s.name = l.name; s._mode = "chosen";
-    onPick();
-  }));
+  const picker = () => listPicker(s, rule, {
+    key: (x) => (x.url ? x.url.toLowerCase().replace(/^https?:\/\/(www\.)?|\/+$/g, "") : x.id || x.list_id ? `#${x.id || x.list_id}` : ""),
+    make: (l) => ({ type: "mdblist", url: l.url || "", list_id: l.id, name: l.name, _mode: "chosen" }),
+    row: (l) => ({ off: lib && l.mediatype !== "mixed" && l.mediatype !== lib.type, badge: l.mediatype === "show" ? "TV" : l.mediatype === "movie" ? "Movies" : "Mixed",
+      about: [l.user && `by ${l.user}`, l.items != null && `${l.items} items`, l.dynamic && "updates itself"] }),
+    done: () => { s._mode = "chosen"; onPick(); } });
   const load = async (q) => {
     pane.querySelector("[data-results]").innerHTML = '<span class="spinner"></span>';
     try {
       const lists = await api("GET", `/api/mdblist/lists${q ? `?q=${encodeURIComponent(q)}` : ""}`);
       const box = pane.querySelector("[data-results]"); if (!box) return;
-      box.innerHTML = rows(lists); wire(lists);
+      picker().draw(box, $("[data-foot]", pane), lists);
+      if ($(".off", box)) box.insertAdjacentHTML("beforeend", `<p class="small muted" style="margin:6px 0 0">Dimmed lists are for ${lib.type === "movie" ? "TV" : "movies"}, so nothing from them would match this library.</p>`);
     } catch (e) { const box = pane.querySelector("[data-results]"); if (box) box.innerHTML = `<p class="small danger">${esc(e.message)}</p>`; }
   };
-  if (s._mode === "mine" && hasKey) { pane.innerHTML = '<div data-results></div>'; load(""); }
+  if (s._mode === "mine" && hasKey) { pane.innerHTML = '<div data-results></div><div class="tick-foot" data-foot></div>'; load(""); }
   else if (s._mode === "search" && hasKey) {
-    pane.innerHTML = `<input type="search" placeholder="Search MDBList, e.g. horror, Christmas, A24…" data-q><div data-results style="margin-top:10px"></div>`;
+    pane.innerHTML = `<input type="search" placeholder="Search MDBList, e.g. horror, Christmas, A24…" data-q><div data-results style="margin-top:10px"></div><div class="tick-foot" data-foot></div>`;
+    picker().drawFoot($("[data-foot]", pane));
     const q = $("[data-q]", pane);
     q.oninput = debounce(() => { if (q.value.trim().length > 1) load(q.value.trim()); }, 400);
     q.focus();
@@ -1724,7 +1763,7 @@ function mdbSource(body, s, rule, onPick) {
       s.url = e.target.value.trim(); delete s.list_id;
       const m = /mdblist\.com\/lists\/[^/]+\/([^/?#]+)/.exec(s.url);
       s.name = m ? m[1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "";
-      s._mode = "chosen"; onPick();
+      s._mode = "chosen"; TICKED.delete(s); onPick();
     });
   }
 }

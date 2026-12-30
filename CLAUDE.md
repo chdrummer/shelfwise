@@ -91,7 +91,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 - **JustWatch:** no direct integration (no public API). Streaming collections use TMDB's watch-provider data, with JustWatch credited.
 - **Silo media server:** on hold. Needs Silo's `/api/v2/openapi.json` to start.
 - **Awards starter pack:** keep the existing Awards & IMDb pack as it is.
-- **Smart collections, multi-list picking and per-collection build times:** ideas on the roadmap (`ROADMAP.md`). Don't build them unless asked.
+- **Smart collections and per-collection build times:** ideas on the roadmap (`ROADMAP.md`). Don't build them unless asked.
 - **UI changes:** the owner sometimes wants renders before a build. Ask first when the change is large.
 - **Commits:** fine to push to `main` (which builds `:dev`) once tests pass.
 

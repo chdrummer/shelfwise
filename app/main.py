@@ -593,7 +593,8 @@ def trakt_lists():
     b = backend(required=False)
     if b is not None and b.demo:
         return [{"name": "Weekend picks", "slug": "weekend-picks", "items": 42, "privacy": "private"},
-                {"name": "Comfort movies", "slug": "comfort-movies", "items": 18, "privacy": "public"}]
+                {"name": "Comfort movies", "slug": "comfort-movies", "items": 18, "privacy": "public"},
+                {"name": "Watch with the kids", "slug": "watch-with-the-kids", "items": 31, "privacy": "public"}]
     try:
         return external.trakt_my_lists(db.get_setting("trakt_client_id", ""))
     except external.SourceError as e:
