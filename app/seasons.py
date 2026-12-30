@@ -47,6 +47,8 @@ def normalize(season: Optional[dict]) -> dict:
         out["end"] = f"{end[0]:02d}-{end[1]:02d}"
     out["outside"] = s.get("outside") if s.get("outside") in OUTSIDE else "hide"
     out["pin"] = bool(s.get("pin", True))
+    if s.get("pin_to") in ("me", "friends"):  # chosen on the Home screen page; without it, everyone's
+        out["pin_to"] = s["pin_to"]
     return out
 
 

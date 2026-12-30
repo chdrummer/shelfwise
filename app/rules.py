@@ -314,8 +314,9 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True, since:
                 db.record_run(cid, result["status"], result["message"])
                 return result
             if rule["season"]["enabled"] and rule["season"]["pin"]:
-                # in season: pin it to Home screens (and Friends' Home)
-                rule["visibility"] = {**rule["visibility"], "home": True, "shared": True}
+                # in season: pin it to Home screens (and Friends' Home, unless the Home screen page says otherwise)
+                who = rule["season"].get("pin_to")
+                rule["visibility"] = {**rule["visibility"], "home": who != "friends", "shared": who != "me"}
             progress.report(3, "Reading lists")
             # Random order: a new shuffle every build, not one per day
             res = resolve(rule, backend, settings_dict(), seed=f"{rule['name']}-{time.time_ns()}")
@@ -332,6 +333,12 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True, since:
                     originals.not_made(cid)
                 if note:
                     result["message"] += f", {note}"
+                if result.pop("home_new", False):
+                    from . import home_screen
+                    try:
+                        home_screen.back_in_place(backend, rule["library"], rule["name"])
+                    except Exception as e:  # the collection itself is fine
+                        log.warning("Couldn't put '%s' back in its place on Home: %s", rule["name"], e)
                 progress.report(90)
                 if send_missing and result.get("status") == "ok" and rule["arr"]["add_missing"] and res.missing:
                     progress.report(90, "Sending to Radarr/Sonarr")

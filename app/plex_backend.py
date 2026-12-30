@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 import urllib.parse
@@ -238,6 +239,8 @@ class PlexBackend(Backend):
         self.url = url.rstrip("/")
         self.token = token
         self.session = PlexSession()
+        self._hubs: dict = {}
+        self._hubs_lock = threading.Lock()
         self.server = PlexServer(self.url, token, session=self.session, timeout=timeout)
 
     def server_name(self) -> str:
@@ -530,11 +533,16 @@ class PlexBackend(Backend):
                 log.warning("Could not set collection mode: %s", e)
 
         vis = rule.get("visibility") or {}
+        home_new = False
         if any(k in vis for k in ("library", "home", "shared")):
             try:
                 hub = col.visibility()
-                hub.updateVisibility(recommended=vis.get("library"), home=vis.get("home"),
-                                     shared=vis.get("shared"))
+                is_now = {"library": bool(hub.promotedToRecommended), "home": bool(hub.promotedToOwnHome),
+                          "shared": bool(hub.promotedToSharedHome)}
+                if any(k in is_now and bool(v) != is_now[k] for k, v in vis.items()):
+                    hub.updateVisibility(recommended=vis.get("library"), home=vis.get("home"),
+                                         shared=vis.get("shared"))
+                    home_new = bool(vis.get("home") or vis.get("shared")) and not (is_now["home"] or is_now["shared"])
             except Exception as e:  # older servers
                 log.warning("Could not set visibility: %s", e)
 
@@ -548,7 +556,7 @@ class PlexBackend(Backend):
             msg += ", couldn't finish the order (the next build does the rest)"
         return {"status": "ok", "message": msg,
                 "added": added, "removed": removed, "total": len(want), "stuck": stuck,
-                "created": created, "added_keys": to_add, "removed_keys": gone}
+                "created": created, "added_keys": to_add, "removed_keys": gone, "home_new": home_new}
 
     def _patiently(self, title: str, send: Callable, done: Optional[Callable] = None):
         """Make a change in Plex. If Plex is busy, wait and try again.
@@ -787,9 +795,82 @@ class PlexBackend(Backend):
         for c in self._section(lib_key).collections():
             c._autoReload = False
             labels = [l.tag for l in (getattr(c, "labels", None) or [])]
-            out.append({"title": c.title, "count": c.childCount, "smart": bool(c.smart),
-                        "managed": config.MANAGED_LABEL in labels})
+            out.append({"key": str(c.ratingKey), "title": c.title, "count": c.childCount, "smart": bool(c.smart),
+                        "thumb": getattr(c, "thumb", None), "managed": config.MANAGED_LABEL in labels})
         return out
+
+    # ---- rows on the Home screen
+    def _manage(self, lib_key: str, rest: str = "") -> str:
+        return f"/hubs/sections/{int(lib_key)}/manage{rest}"
+
+    def home_rows(self, lib_key: str) -> list[dict]:
+        out = []
+        for h in self.server.query(self._manage(lib_key)):
+            a = h.attrib
+            if not a.get("identifier"):
+                continue
+            col = re.fullmatch(r"custom\.collection\.\d+\.(\d+)", a["identifier"])
+            out.append({"id": a["identifier"], "title": a.get("title") or a["identifier"], "key": col and col[1],
+                        "library": a.get("promotedToRecommended") == "1", "home": a.get("promotedToOwnHome") == "1",
+                        "shared": a.get("promotedToSharedHome") == "1"})
+        return out
+
+    def set_home_row(self, lib_key: str, row_id: str, title: str, vis: dict) -> None:
+        params = {"promotedToRecommended": int(vis["library"]), "promotedToOwnHome": int(vis["home"]),
+                  "promotedToSharedHome": int(vis["shared"])}
+        col = re.fullmatch(r"custom\.collection\.\d+\.(\d+)", row_id)
+        if col:  # adds the row if it isn't there yet
+            path, method, params["metadataItemId"] = self._manage(lib_key), self.session.post, col[1]
+        else:
+            path, method = self._manage(lib_key, "/" + urllib.parse.quote(row_id)), self.session.put
+        self._patiently(title, lambda: self.server.query(path, method=method, params=params))
+
+    def move_home_row(self, lib_key: str, row_id: str, after: Optional[str]) -> None:
+        # Not /manage/move, as Plex's documentation says: that one answers but does nothing.
+        path = self._manage(lib_key, f"/{urllib.parse.quote(row_id)}/move")
+        self._patiently(row_id, lambda: self.server.query(path, method=self.session.put,
+                                                          params={"after": after} if after else None))
+
+    def plex_pass(self) -> Optional[bool]:
+        return getattr(self.server, "myPlexSubscription", None)
+
+    def _get_items(self, path: str, n: int, **params) -> dict:
+        r = self.session.get(f"{self.url}{path}", params=params, timeout=20, headers={
+            "X-Plex-Token": self.token, "Accept": "application/json", "X-Plex-Container-Start": "0",
+            "X-Plex-Container-Size": str(n)})
+        r.raise_for_status()
+        return r.json().get("MediaContainer", {})
+
+    def home_items(self, lib_key: Optional[str], row_id: str, n: int) -> list:
+        def art(m):
+            return m.get("grandparentThumb") if m.get("type") == "episode" else m.get("thumb")
+
+        if row_id == "continue":
+            return [art(m) for m in self._get_items("/hubs/continueWatching/items", n).get("Metadata") or []]
+        col = re.fullmatch(r"custom\.collection\.\d+\.(\d+)", row_id)
+        if col:
+            return [art(m) for m in self._get_items(f"/library/collections/{col[1]}/children", n).get("Metadata") or []]
+        for h in self._plex_hubs(lib_key):
+            name = str(h.get("hubIdentifier") or "")
+            if (name == row_id or name.startswith(row_id + ".")) and h.get("Metadata"):
+                return [art(m) for m in h["Metadata"]]
+        from . import home_screen
+        return home_screen.guess(self, lib_key, row_id, n)
+
+    def _plex_hubs(self, lib_key: str) -> list:
+        """The rows Plex shows now, with what's in them. Kept for a minute, as the page asks row by row."""
+        with self._hubs_lock:
+            hit = self._hubs.get(str(lib_key))
+            if not hit or time.time() - hit[0] > 60:
+                hubs = []
+                for path, params in (("/hubs/promoted", {"contentDirectoryID": lib_key, "pinnedContentDirectoryID": lib_key}),
+                                     (f"/hubs/sections/{int(lib_key)}", {})):
+                    try:
+                        hubs += self._get_items(path, 50, count=12, **params).get("Hub") or []
+                    except Exception as e:
+                        log.info("Couldn't read %s: %s", path, e)
+                hit = self._hubs[str(lib_key)] = (time.time(), hubs)
+            return hit[1]
 
 
 def plan_moves(current: list[str], want: list[str]) -> list[tuple[str, "str | None"]]:

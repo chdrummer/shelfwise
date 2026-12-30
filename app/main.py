@@ -21,7 +21,7 @@ from .sources import external
 from .sources import imdb as imdb_source
 
 from . import schedule as schedule_mod
-from . import batch, changes, config, db, kometa_import, originals, plex_auth, poster_service, posters, rules, seasons, starter_packs
+from . import batch, changes, config, db, home_screen, kometa_import, originals, plex_auth, poster_service, posters, rules, seasons, starter_packs
 from .backend import Backend
 from .demo_backend import DemoBackend
 from .media import FILTER_KEYS, SORTS
@@ -896,6 +896,8 @@ def update_collection(cid: int, body: dict = Body(...)):
         _check_name(rule, cid)
     row = db.update_collection(cid, rule)
     note = None
+    if renamed and old["rule"]["library"] == rule["library"]:
+        home_screen.renamed(rule["library"], old["rule"]["name"], rule["name"])
     if renamed and body.get("remove_old"):
         try:
             if not originals.someone_elses(old["rule"], backend()):
@@ -1030,6 +1032,60 @@ def set_order(lib_key: str, body: dict = Body(...)):
             log.warning("Couldn't set sort title for %s: %s", rule["name"], e)
             failed.append(rule["name"])
     return {"applied": applied, "waiting": waiting, "failed": failed}
+
+
+# ---------------------------------------------------------------------------
+# Rows on Plex's Home screen
+# ---------------------------------------------------------------------------
+def _from_plex(ask):
+    """Ask Plex something, with its errors in plain words."""
+    from plexapi.exceptions import PlexApiException, Unauthorized
+
+    from .plex_backend import PlexBusy, error_text
+    try:
+        return ask()
+    except Unauthorized:
+        raise HTTPException(403, "Plex only lets the server's owner change the Home screen.")
+    except (PlexApiException, PlexBusy) as e:
+        log.warning("Home screen: %s", log_files.clean(str(e))[:300])
+        raise HTTPException(502, error_text(e))
+
+
+def _one_library(b: Backend, lib_key) -> str:
+    lib = next((l for l in visible_libraries(b) if str(l.key) == str(lib_key)), None)
+    if lib is None:
+        raise HTTPException(404, "Library not found.")
+    return str(lib.key)
+
+
+@app.get("/api/home")
+def home_page():
+    b = backend()
+    return _from_plex(lambda: home_screen.page(b, visible_libraries(b)))
+
+
+@app.get("/api/home/choices")
+def home_choices(library: str):
+    b = backend()
+    return _from_plex(lambda: home_screen.choices(b, _one_library(b, library)))
+
+
+@app.get("/api/home/items")
+def home_items(id: str, library: str = ""):
+    """Posters for one row of the preview. id=continue: Continue Watching."""
+    b = backend()
+    return {"thumbs": home_screen.items(b, None if id == "continue" else _one_library(b, library), id)}
+
+
+@app.post("/api/home")
+def save_home(body: dict = Body(...)):
+    """{"libraries": [{"key", "rows": [{"id", "home", "shared"}], "removed": [id]}]}"""
+    b = backend()
+    wanted = [(_one_library(b, l.get("key")), [r for r in l.get("rows") or [] if r.get("id")], l.get("removed") or [])
+              for l in body.get("libraries") or []]
+    done = [_from_plex(lambda w=w: home_screen.save(b, *w)) for w in wanted]
+    return {"changed": sum(d["changed"] for d in done), "moved": sum(d["moved"] for d in done),
+            "failed": [f for d in done for f in d["failed"]], "why": next((d["why"] for d in done if d["why"]), None)}
 
 
 @app.post("/api/build-drafts")

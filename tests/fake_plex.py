@@ -19,6 +19,7 @@ class FakePlex:
         self.titles, self.patience = titles, patience
         self.per_title, self.per_move = per_title, per_move
         self.cols: dict[int, dict] = {}
+        self.hubs: dict[str, list] = {}  # rows of the library: [recommended, own home, friends' home]
         self.fail: list = []          # statuses to answer the next changes with
         self.fail_after_saving = False
         self.writing = self.most_at_once = 0
@@ -117,6 +118,10 @@ class FakePlex:
                 import json
                 return 200, json.dumps({"MediaContainer": {"Metadata": [{"ratingKey": k} for k in c["keys"]]}})
             return 200, self._wrap("".join(self._video(k) for k in c["keys"]), len(c["keys"]))
+        if path == "/hubs/sections/1/manage" and "metadataItemId" not in q:
+            return 200, self._wrap("".join(
+                f'<Hub identifier="{h}" title={quoteattr(self.cols[int(h.rsplit(".", 1)[-1])]["title"] if h.startswith("custom") else h)} '
+                f'promotedToRecommended="{v[0]}" promotedToOwnHome="{v[1]}" promotedToSharedHome="{v[2]}"/>' for h, v in self.hubs.items()))
         if path.startswith("/hubs/sections/1/manage"):
             cid = int(q.get("metadataItemId") or path.rsplit(".", 1)[-1])
             home = self.cols[cid].get("home", 0)
@@ -161,6 +166,20 @@ class FakePlex:
                 keys.remove(m.group(2))
             else:
                 return save(keys)
+            return 200, self._wrap("", 0)
+        shown = [int(q.get(f"promotedTo{k}", 0)) for k in ("Recommended", "OwnHome", "SharedHome")]
+        if path == "/hubs/sections/1/manage" and method == "POST":  # a new one goes last
+            self.hubs[f"custom.collection.1.{q['metadataItemId']}"] = shown
+            self.cols[int(q["metadataItemId"])]["home"] = shown[1]
+            return 200, self._wrap("", 0)
+        row = re.fullmatch(r"/hubs/sections/1/manage/([^/]+)(/move)?", path)
+        if row and row[1] in self.hubs:
+            if row[2]:
+                rest = [h for h in self.hubs if h != row[1]]
+                rest.insert(rest.index(q["after"]) + 1 if q.get("after") else 0, row[1])
+                self.hubs = {h: self.hubs[h] for h in rest}
+            else:
+                self.hubs[row[1]] = shown
             return 200, self._wrap("", 0)
         hub = re.search(r"/hubs/sections/1/manage/custom\.collection\.1\.(\d+)", path)
         if hub:

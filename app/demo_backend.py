@@ -1,6 +1,7 @@
 """A fake Plex server so the UI can be tried without touching a real library."""
 from __future__ import annotations
 
+import itertools
 import random
 import time
 from typing import Optional
@@ -68,6 +69,13 @@ class DemoBackend(Backend):
         self._posters: dict = {}
         self._visibility: dict = {}
         self._not_ours: set = set()  # made outside Shelfwise
+        self._col_keys: dict = {}     # (lib, title) -> a number like Plex's
+        self._numbers = itertools.count(9000)
+        own = (("recentlyadded", "Recently Added", 1), ("recentlyreleased", "Recently Released", 0),
+               ("topunwatched", "Top Unwatched", 1), ("recentlyviewed", "Recently Viewed", 0))
+        self._home: dict = {l.key: [{"id": f"{l.type.replace('show', 'tv')}.{i}", "title": f"{t} {l.title}", "key": None,
+                                     "library": True, "home": bool(on), "shared": bool(on)} for i, t, on in own]
+                            for l in self._libs}
 
     def server_name(self) -> str:
         return "Demo Server"
@@ -97,12 +105,12 @@ class DemoBackend(Backend):
         created = (str(lib_key), title) not in self._collections
         self._collections[(str(lib_key), title)] = new
         vis = rule.get("visibility") or {}
-        if vis:
-            self._visibility[(str(lib_key), title)] = {**self._visibility.get((str(lib_key), title), {}), **vis}
+        home_new = bool(vis) and self._show(lib_key, title, vis)
         verb = "Created" if created else "Updated"
         return {"status": "ok", "message": f"{verb}: {len(new)} items (+{added} / -{removed})",
                 "added": added, "removed": removed, "total": len(new),
-                "created": created, "added_keys": [] if created else plus, "removed_keys": minus}
+                "created": created, "added_keys": [] if created else plus, "removed_keys": minus,
+                "home_new": home_new}
 
     def set_sort_title(self, lib_key, title, sort_title):
         if (str(lib_key), title) not in self._collections:
@@ -113,7 +121,53 @@ class DemoBackend(Backend):
     def set_visibility(self, lib_key, title, vis):
         if (str(lib_key), title) not in self._collections:
             return False
-        self._visibility[(str(lib_key), title)] = dict(vis)
+        self._show(lib_key, title, vis)
+        return True
+
+    def _key(self, lib_key, title) -> str:
+        k = (str(lib_key), title)
+        if k not in self._col_keys:
+            self._col_keys[k] = str(next(self._numbers))
+        return self._col_keys[k]
+
+    def _show(self, lib_key, title, vis) -> bool:
+        """Set where a collection shows. True if it's new on Home."""
+        self._visibility[(str(lib_key), title)] = {**self._visibility.get((str(lib_key), title), {}), **vis}
+        rows, rid = self._home[str(lib_key)], self.home_id(lib_key, self._key(lib_key, title))
+        row = next((r for r in rows if r["id"] == rid), None)
+        if row is None:
+            row = {"id": rid, "title": title, "key": self._key(lib_key, title), "library": False, "home": False, "shared": False}
+            rows.append(row)
+        was = row["home"] or row["shared"]
+        row.update({k: bool(v) for k, v in vis.items() if k in ("library", "home", "shared")})
+        return (row["home"] or row["shared"]) and not was
+
+    def home_rows(self, lib_key):
+        return [dict(r) for r in self._home[str(lib_key)]]
+
+    def set_home_row(self, lib_key, row_id, title, vis):
+        row = next((r for r in self._home[str(lib_key)] if r["id"] == row_id), None)
+        if row is None or row["key"]:
+            self._show(lib_key, title, vis)
+        else:
+            row.update(vis)
+
+    def move_home_row(self, lib_key, row_id, after):
+        rows = self._home[str(lib_key)]
+        row = next(r for r in rows if r["id"] == row_id)
+        rows.remove(row)
+        rows.insert(next(n for n, r in enumerate(rows) if r["id"] == after) + 1 if after else 0, row)
+
+    def home_items(self, lib_key, row_id, n):
+        if row_id == "continue":
+            return [i.thumb for k in ("1", "2") for i in self._items[k][3:9]]
+        col = next((c for c, k in self._col_keys.items() if row_id == self.home_id(c[0], k)), None)
+        if col:
+            return [f"/demo/poster/{k}" for k in self._collections.get(col, [])[:n]]
+        from . import home_screen
+        return home_screen.guess(self, lib_key, row_id, n)
+
+    def plex_pass(self):
         return True
 
     def collection_thumb(self, lib_key, title):
@@ -126,7 +180,11 @@ class DemoBackend(Backend):
         return True
 
     def delete_collection(self, lib_key, title):
-        return self._collections.pop((str(lib_key), title), None) is not None
+        k = (str(lib_key), title)
+        gone = self._col_keys.pop(k, None)  # made again, it gets a new one
+        self._home[k[0]] = [r for r in self._home[k[0]] if not r["key"] or r["key"] != gone]
+        self._visibility.pop(k, None)
+        return self._collections.pop(k, None) is not None
 
     def image(self, path, width: int = 300):
         """Made-up posters, drawn with Pillow so poster generation works in demo mode."""
@@ -144,7 +202,7 @@ class DemoBackend(Backend):
         return buf.getvalue(), "image/jpeg"
 
     def plex_collections(self, lib_key):
-        return [{"title": t, "count": len(v), "smart": False, "managed": True,
+        return [{"key": self._key(lk, t), "thumb": None, "title": t, "count": len(v), "smart": False, "managed": True,
                  "sort_title": self._sort_titles.get((lk, t), t),
                  "has_poster": (lk, t) in self._posters,
                  "visibility": self._visibility.get((lk, t), {})}

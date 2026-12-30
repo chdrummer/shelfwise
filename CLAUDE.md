@@ -39,6 +39,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 | `app/backup.py` | Backup and restore |
 | `app/networks.py` | TV networks: the major ones and their Plex names. Plex only offers networks as a filter, so `Backend.only_networks` applies them after everything else |
 | `app/changes.py` | What each build added and removed: tables `changes` (last 10 per collection) and `rounds` (builds that ran together). Pages: `showChanges`, `showAllChanges` in `app.js` |
+| `app/home_screen.py` | The Home screen page (`#/home-screen`, `viewHomeScreen`): rows on Plex's Home, their order and who sees them. Plex keeps one list per library and can't mix libraries. The order is remembered by name in the setting `home_order`, for collections that come back |
 | `app/originals.py` | Collections in Plex that Shelfwise didn't make: a build stops ("held") unless the user allowed it, the original is saved in `/config/originals`, and `rules.put_back` restores it. Rule fields `built_as` and `take_over`; the page side is `askTakeOver` in `app.js`, called before every build someone starts |
 | `app/updates.py` | "Up to date" check against GitHub: the latest release, or the newest `main` build for `dev-` versions (`GET /api/update`) |
 | `app/whatsnew.py` | "What's new" window, read from `CHANGELOG.md` |
@@ -101,6 +102,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 - **API keys are masked** in the UI.
 - **The Plex token stays on the server.**
 - **Changes only come from our own pages** (`from_another_site` in `app/main.py`). Every `fetch` in `app.js` that changes something must send the `X-Shelfwise` header; `api()` does.
+- **Moving a Home row** uses `/hubs/sections/{lib}/manage/{row}/move`. The `/manage/move` in Plex's documentation answers but does nothing.
 - **Plex can be off.** `backend()` answers from the last try and reconnects in the background, and `PlexSession` fails reads right away for 10 seconds after Plex couldn't be reached. Don't make pages wait for Plex.
 - **Logs blank out secrets.** Add any new secret setting to the Redact filter in `app/logs.py`.
 - **The library cache** is refreshed by quick change checks, plus a full reload every 6 hours. Don't add per-build full library scans, because the library is large.

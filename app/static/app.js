@@ -58,7 +58,7 @@ function modal(html, onMount) {
   m.hidden = false;
   if (onMount) onMount($("#modal-body"));
 }
-function closeModal() { $("#modal").hidden = true; $("#modal").classList.remove("news", "chg"); $("#modal-body").innerHTML = ""; }
+function closeModal() { $("#modal").hidden = true; $("#modal").classList.remove("news", "chg", "wide"); $("#modal-body").innerHTML = ""; }
 $("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" || e.target.classList.contains("modal-x")) closeModal(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
 
@@ -376,7 +376,7 @@ async function route() {
     if (!S.meta) S.meta = await api("GET", "/api/meta");
     if (!S.status.connected && !path.startsWith("/setup")) { location.hash = "#/setup"; return; }
     $("#topbar").hidden = path.startsWith("/setup");
-    const inHome = ["/", "/new", "/packs", "/import", "/arrange", "/franchises"].includes(path) || path.startsWith("/edit");
+    const inHome = ["/", "/new", "/packs", "/import", "/arrange", "/home-screen", "/franchises"].includes(path) || path.startsWith("/edit");
     $$("[data-route]").forEach((a) => {
       const on = a.dataset.route === "home" ? inHome : path.startsWith("/settings");
       a.classList.toggle("active", on);
@@ -394,6 +394,7 @@ async function route() {
     if (path === "/new") return viewNew();
     if (path === "/packs") return viewPacks();
     if (path === "/arrange") return viewArrange();
+    if (path === "/home-screen") { await viewHomeScreen(); return; }
     if (path === "/franchises") return viewFranchises();
     if (path === "/import") return viewImport();
     if (path === "/settings" || path.startsWith("/settings/")) return viewSettings(path.split("/")[2]);
@@ -827,10 +828,11 @@ async function viewHome() {
     const m = document.createElement("div");
     m.className = "menu down";
     m.innerHTML = `${mine.length > 1 ? '<button data-m="select">Select</button><button data-m="arrange">Arrange</button>' : ""}
+      <button data-m="home">Home screen</button>
       <button data-m="posters">Change posters</button>
       ${built ? '<button data-m="all">Build all</button>' : ""}
       ${counts.draft ? `<button data-m="drafts">Build ${counts.draft} draft${counts.draft === 1 ? "" : "s"}</button>` : ""}`;
-    const go = { arrange: () => (location.hash = "#/arrange"), posters: () => postersModal(), select: () => startPicking(), all: buildAllNow, drafts: buildDrafts };
+    const go = { arrange: () => (location.hash = "#/arrange"), home: () => (location.hash = "#/home-screen"), posters: () => postersModal(), select: () => startPicking(), all: buildAllNow, drafts: buildDrafts };
     $$("[data-m]", m).forEach((x) => (x.onclick = () => { closeMenus(); go[x.dataset.m](); }));
     host.appendChild(m);
     $("[data-m]", m).focus();
@@ -1801,7 +1803,7 @@ async function viewEditor(id, params) {
         ${opt("plex", "Where it shows in Plex", `<div><span class="small muted">Show on</span><div class="row" style="margin-top:4px">
             ${[["library", "Library recommended"], ["home", "My Home"], ["shared", "Friends' Home"]].map(([k, l]) => `
               <label class="check"><input type="checkbox" data-vis="${k}" ${rule.visibility[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
-            <p class="small muted" style="margin:4px 0 0">Leave all unticked to keep Plex's current setting.</p></div>
+            <p class="small muted" style="margin:4px 0 0">Leave all unticked to keep Plex's current setting. Put the rows in order on the <a href="#/home-screen">Home screen</a> page.</p></div>
           <label class="field"><span>In the library</span><select id="f-cmode">
             ${[["", "Leave Plex's setting"], ["default", "Library default"], ["hide", "Hide the collection (show its titles)"], ["hide_items", "Show the collection instead of its titles"], ["show_items", "Show the collection and its titles"]]
               .map(([k, v]) => `<option value="${k}" ${(rule.collection_mode || "") === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>
@@ -2142,6 +2144,88 @@ async function viewFranchises() {
   if (j.running && j.lib === libKey) run(j.mode === "apply");
 }
 
+/* Rows someone can put in order: drag the handle, use the arrows, or click a number and type a new one.
+   o: list() and set(list) for the rows, id(row), name(row), draw() after a change, changed(id), moving(ids, id) while dragging */
+const GRIP = '<svg width="14" height="20" viewBox="0 0 14 20" fill="currentColor"><circle cx="4" cy="4" r="1.6"/><circle cx="10" cy="4" r="1.6"/><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="4" cy="16" r="1.6"/><circle cx="10" cy="16" r="1.6"/></svg>';
+function reorderable(box, o) {
+  const rowOf = (id) => $$(".ar-row", box).find((r) => r.dataset.id === id);
+  box.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-mv]"); if (!b) return;
+    const list = o.list(), { id } = b.closest(".ar-row").dataset, i = list.findIndex((c) => o.id(c) === id), j = i + Number(b.dataset.mv);
+    if (j < 0 || j >= list.length) return;
+    [list[i], list[j]] = [list[j], list[i]];
+    o.draw(); o.changed(id);
+    $(`[data-mv="${b.dataset.mv}"]`, rowOf(id))?.focus();
+  });
+  // Click a number to type a new one: Enter or clicking away moves the row, Esc leaves it.
+  box.addEventListener("click", (e) => {
+    const num = e.target.closest("button.ar-num"); if (!num) return;
+    const list = o.list(), { id } = num.closest(".ar-row").dataset, from = list.findIndex((c) => o.id(c) === id);
+    const input = document.createElement("input");
+    Object.assign(input, { type: "text", inputMode: "numeric", enterKeyHint: "done", autocomplete: "off", maxLength: 4, className: "ar-num", value: from + 1 });
+    input.setAttribute("aria-label", `New number for ${o.name(list[from])}, 1 to ${list.length}`);
+    num.replaceWith(input);
+    input.focus(); input.select();
+    let over = false;
+    const finish = (keep, refocus) => {
+      if (over) return;
+      over = true;
+      const typed = input.value.trim();
+      const to = keep && /^\d+$/.test(typed) ? Math.min(Math.max(Number(typed), 1), list.length) - 1 : from;
+      if (to === from) input.replaceWith(num);
+      else {
+        list.splice(to, 0, list.splice(from, 1)[0]);
+        o.draw(); o.changed(id);
+        rowOf(id).classList.add("moved");
+        rowOf(id).scrollIntoView({ block: "center" });
+      }
+      if (refocus) $(".ar-num", rowOf(id)).focus({ preventScroll: true });
+    };
+    input.onblur = () => finish(true, false);
+    input.onkeydown = (ev) => {
+      if (ev.key !== "Enter" && ev.key !== "Escape") return;
+      ev.preventDefault();
+      finish(ev.key === "Enter", true);
+    };
+  });
+  // Pointer-based dragging works for mouse and touch alike.
+  box.addEventListener("pointerdown", (e) => {
+    const handle = e.target.closest(".ar-handle"); if (!handle) return;
+    e.preventDefault();
+    const { id } = handle.closest(".ar-row").dataset;
+    $("input.ar-num", box)?.blur();  // finish typing first: that can redraw the list
+    const row = rowOf(id), ids = () => $$(".ar-row", box).map((r) => r.dataset.id);
+    row.classList.add("dragging");
+    const before = ids().join("\n");
+    let last = before;
+    // Listen on window: moving the row in the page would drop pointer capture.
+    const move = (ev) => {
+      const rows = $$(".ar-row", box).filter((r) => r !== row);
+      const after = rows.find((r) => { const rc = r.getBoundingClientRect(); return ev.clientY < rc.top + rc.height / 2; });
+      if (after) box.insertBefore(row, after); else box.appendChild(row);
+      if (ev.clientY < 150) window.scrollBy(0, -12);
+      if (ev.clientY > window.innerHeight - 90) window.scrollBy(0, 12);
+      if (ids().join("\n") === last) return;
+      last = ids().join("\n");
+      $$(".ar-num", box).forEach((n, i) => (n.textContent = i + 1));
+      if (o.moving) o.moving(ids(), id);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      row.classList.remove("dragging");
+      const now = ids(), changed = now.join("\n") !== before;
+      o.set(now.map((x) => o.list().find((c) => o.id(c) === x)));
+      o.draw();
+      if (changed) o.changed(id);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  });
+}
+
 // ---------------------------------------------------------------------------
 // arrange (order of collections in Plex)
 // ---------------------------------------------------------------------------
@@ -2163,7 +2247,7 @@ async function viewArrange() {
   const markDirty = () => { dirty = true; $("#ar-save").disabled = false; $("#ar-state").textContent = "Not saved yet."; };
   function draw() {
     box.innerHTML = list.map((c, i) => `<li class="ar-row" data-id="${c.id}">
-      <span class="ar-handle" title="Drag to move" aria-hidden="true"><svg width="14" height="20" viewBox="0 0 14 20" fill="currentColor"><circle cx="4" cy="4" r="1.6"/><circle cx="10" cy="4" r="1.6"/><circle cx="4" cy="10" r="1.6"/><circle cx="10" cy="10" r="1.6"/><circle cx="4" cy="16" r="1.6"/><circle cx="10" cy="16" r="1.6"/></svg></span>
+      <span class="ar-handle" title="Drag to move" aria-hidden="true">${GRIP}</span>
       <button type="button" class="ar-num" aria-label="${esc(c.rule.name)} is number ${i + 1}. Type a new number">${i + 1}</button>
       <span class="ar-art" style="background:linear-gradient(180deg,hsl(${nameHue(c.rule.name)} 70% 48%),hsl(${(nameHue(c.rule.name) + 20) % 360} 60% 14%))"><img alt="" loading="lazy" draggable="false" src="/api/collections/${c.id}/poster?v=${Math.round(c.last_run || 0)}" onerror="this.remove()"></span>
       <span class="ar-name">${esc(c.rule.name)}</span>
@@ -2172,78 +2256,7 @@ async function viewArrange() {
       <span class="ar-count">${c.rule.draft ? "Draft" : itemCount(c) !== null ? `${itemCount(c)} titles` : ""}</span></li>`).join("");
   }
   draw();
-  box.addEventListener("click", (e) => {
-    const b = e.target.closest("[data-mv]"); if (!b) return;
-    const i = list.findIndex((c) => String(c.id) === b.closest(".ar-row").dataset.id);
-    const j = i + Number(b.dataset.mv);
-    if (j < 0 || j >= list.length) return;
-    [list[i], list[j]] = [list[j], list[i]];
-    draw(); markDirty();
-    box.querySelector(`[data-id="${list[j].id}"] [data-mv="${b.dataset.mv}"]`)?.focus();
-  });
-  // Click a number to type a new one: Enter or clicking away moves the row, Esc leaves it.
-  const rowOf = (id) => box.querySelector(`.ar-row[data-id="${id}"]`);
-  box.addEventListener("click", (e) => {
-    const num = e.target.closest("button.ar-num"); if (!num) return;
-    const id = num.closest(".ar-row").dataset.id, from = list.findIndex((c) => String(c.id) === id);
-    const input = document.createElement("input");
-    Object.assign(input, { type: "text", inputMode: "numeric", enterKeyHint: "done", autocomplete: "off", maxLength: 4, className: "ar-num", value: from + 1 });
-    input.setAttribute("aria-label", `New number for ${list[from].rule.name}, 1 to ${list.length}`);
-    num.replaceWith(input);
-    input.focus(); input.select();
-    let over = false;
-    const finish = (keep, refocus) => {
-      if (over) return;
-      over = true;
-      const typed = input.value.trim();
-      const to = keep && /^\d+$/.test(typed) ? Math.min(Math.max(Number(typed), 1), list.length) - 1 : from;
-      if (to === from) input.replaceWith(num);
-      else {
-        list.splice(to, 0, list.splice(from, 1)[0]);
-        draw(); markDirty();
-        rowOf(id).classList.add("moved");
-        rowOf(id).scrollIntoView({ block: "center" });
-      }
-      if (refocus) $(".ar-num", rowOf(id)).focus({ preventScroll: true });
-    };
-    input.onblur = () => finish(true, false);
-    input.onkeydown = (ev) => {
-      if (ev.key !== "Enter" && ev.key !== "Escape") return;
-      ev.preventDefault();
-      finish(ev.key === "Enter", true);
-    };
-  });
-  // Pointer-based dragging works for mouse and touch alike.
-  box.addEventListener("pointerdown", (e) => {
-    const handle = e.target.closest(".ar-handle"); if (!handle) return;
-    e.preventDefault();
-    const { id } = handle.closest(".ar-row").dataset;
-    $("input.ar-num", box)?.blur();  // finish typing first: that can redraw the list
-    const row = rowOf(id);
-    row.classList.add("dragging");
-    // Listen on window: moving the row in the page would drop pointer capture.
-    const move = (ev) => {
-      const rows = $$(".ar-row", box).filter((r) => r !== row);
-      const after = rows.find((r) => { const rc = r.getBoundingClientRect(); return ev.clientY < rc.top + rc.height / 2; });
-      if (after) box.insertBefore(row, after); else box.appendChild(row);
-      if (ev.clientY < 150) window.scrollBy(0, -12);
-      if (ev.clientY > window.innerHeight - 90) window.scrollBy(0, 12);
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
-      row.classList.remove("dragging");
-      const ids = $$(".ar-row", box).map((r) => r.dataset.id);
-      const changed = ids.join() !== list.map((c) => String(c.id)).join();
-      list = ids.map((id) => list.find((c) => String(c.id) === id));
-      draw();
-      if (changed) markDirty();
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
-  });
+  reorderable(box, { list: () => list, set: (l) => { list = l; }, id: (c) => String(c.id), name: (c) => c.rule.name, draw, changed: markDirty });
   $("#ar-az").onclick = () => { list.sort((a, b) => a.rule.name.localeCompare(b.rule.name, "en", { numeric: true })); draw(); markDirty(); };
   $("#ar-save").onclick = async (e) => {
     e.target.disabled = true; e.target.innerHTML = '<span class="spinner"></span> Saving…';
@@ -2256,6 +2269,171 @@ async function viewArrange() {
       if (e.target.isConnected) location.hash = "#/";
     } catch (err) { toast(err.message, true); e.target.disabled = false; e.target.textContent = "Save order"; }
   };
+}
+
+// ---------------------------------------------------------------------------
+// Home screen: which rows Plex shows there, for whom and in which order
+// ---------------------------------------------------------------------------
+const rowArt = {};  // posters for the preview, by library and row
+async function viewHomeScreen() {
+  app.innerHTML = `<div class="loading"><span class="spinner"></span></div>`;
+  const data = await api("GET", "/api/home");
+  if (location.hash.slice(1) !== "/home-screen") return;
+  const WHO = { all: "Everyone", me: "Only you", friends: "Only friends" };
+  const whoOf = (r) => (r.home && r.shared ? "all" : r.home ? "me" : "friends");
+  const start = clone(data.libraries), libs = data.libraries;
+  let side = "home", lit = null, tab = "rows";
+  const sig = (l) => l.map((x) => x.rows.map((r) => [r.id, r.home, r.shared].join()).join("|")).join("||");
+  const dirty = () => sig(libs) !== sig(start);
+  const art = (r) => (r.cid ? `/api/collections/${r.cid}/poster` : img(r.thumb));
+  const pic = (r) => (r.collection
+    ? `<span class="ar-art" style="background:linear-gradient(180deg,hsl(${nameHue(r.title)} 70% 48%),hsl(${(nameHue(r.title) + 20) % 360} 60% 14%))">${art(r) ? `<img alt="" loading="lazy" draggable="false" src="${art(r)}" onerror="this.remove()">` : ""}</span>`
+    : `<span class="ar-art hs-own">${svg('<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 15h18"/>', 17)}</span>`);
+
+  app.innerHTML = `
+    <div class="ed-head">
+      <a class="icon-link" href="#/" aria-label="Back to collections">${ICON.back()}</a>
+      <div class="lib-titles"><h1>Home screen</h1></div>
+      <span class="spacer"></span>
+      <div class="ed-acts"><button type="button" class="quiet-btn" id="hs-undo" hidden>Undo changes</button><button class="primary" id="hs-save" disabled>Save to Plex</button></div>
+    </div>
+    <p class="muted hs-lead">Choose what shows on your Plex Home screen, and drag the rows into the order you want.</p>
+    ${data.plex_pass === false ? `<p class="hs-note">Plex only shows collections on the Home screen with a Plex Pass. Its own rows work without one.</p>` : ""}
+    <div class="hs-tabs" role="tablist"><button type="button" role="tab" data-tab="rows">Rows</button><button type="button" role="tab" data-tab="tv">Preview</button></div>
+    <div class="hs">
+      <div class="hs-lists">${libs.map((l) => `<section data-l="${l.key}"><h2>${esc(l.title)}</h2><ol class="arrange"></ol>
+        <p class="muted hs-none">Nothing from ${esc(l.title)} is on Home.</p>
+        <button type="button" class="hs-add">${svg('<path d="M12 5v14M5 12h14"/>', 16, 2.6)} Add a row</button></section>`).join("")}</div>
+      <div class="tv">
+        <div class="tv-cap"><span>How it looks in Plex</span><select class="quiet" id="hs-side" aria-label="Whose Home screen to preview"><option value="home">Your Home</option><option value="shared">Friends' Home</option></select></div>
+        <div class="tv-s" tabindex="0" role="group" aria-label="Preview"><div class="tv-in"></div></div>
+        ${libs.length > 1 ? `<p class="small muted">Plex keeps each library's rows together, in the order the libraries are pinned in the Plex app. That order can only be changed there.</p>` : ""}
+      </div>
+    </div>`;
+
+  const lib = (key) => libs.find((l) => l.key === key), sec = (l) => $(`[data-l="${l.key}"]`, app);
+  function drawRows(l) {
+    $("ol", sec(l)).innerHTML = l.rows.map((r, i) => `<li class="ar-row" data-id="${esc(r.id)}">
+      <span class="ar-handle" title="Drag to move" aria-hidden="true">${GRIP}</span>
+      <button type="button" class="ar-num" aria-label="${esc(r.title)} is number ${i + 1}. Type a new number">${i + 1}</button>
+      ${pic(r)}
+      <span class="hs-mid"><span class="hs-t"><b>${esc(r.title)}</b><small>${r.collection ? [r.count === null ? "Collection" : plural(Number(r.count), "title"), r.season && `in season ${esc(r.season)}`].filter(Boolean).join(" · ") : "Made by Plex"}</small></span>
+      <span class="hs-who"><select class="quiet" aria-label="Who sees ${esc(r.title)}">${Object.entries(WHO).map(([k, v]) => `<option value="${k}" ${whoOf(r) === k ? "selected" : ""}>${v}</option>`).join("")}</select>${svg('<path d="m6 9 6 6 6-6"/>', 12, 2.4)}</span></span>
+      <button type="button" class="icon-link hs-x" aria-label="Take ${esc(r.title)} off Home" title="Take off Home">${ICON.x(17)}</button></li>`).join("");
+    $(".hs-none", sec(l)).hidden = !!l.rows.length;
+  }
+
+  // The preview: posters are asked for once per row, when it's first needed.
+  function fill(key, id) {
+    const at = `${key}|${id}`;
+    if (!rowArt[at]) {
+      rowArt[at] = { thumbs: null };
+      api("GET", `/api/home/items?library=${encodeURIComponent(key)}&id=${encodeURIComponent(id)}`)
+        .then((r) => (rowArt[at].thumbs = r.thumbs), () => (rowArt[at].thumbs = []))
+        .then(() => $$(".tv-r", app).filter((el) => el.dataset.at === at).forEach((el) => ($("div", el).innerHTML = tiles(at))));
+    }
+    return tiles(at);
+  }
+  function tiles(at) {
+    const { thumbs } = rowArt[at];
+    if (thumbs?.length) return thumbs.map((t) => `<i><img alt="" loading="lazy" src="${img(t)}" onerror="this.remove()"></i>`).join("");
+    return "<i></i>".repeat(10) + (thumbs ? "<em>Plex picks these</em>" : "");
+  }
+  function drawTv(follow = false) {
+    const row = (key, id, title, cls = "") => `<section class="tv-r ${cls} ${lit === id ? "on" : ""}" data-at="${esc(`${key}|${id}`)}"><h4>${esc(title)}</h4><div>${fill(key, id)}</div></section>`;
+    $(".tv-in", app).innerHTML = row("", "continue", "Continue Watching", "dim") + libs.map((l) => l.rows.filter((r) => r[side]).map((r) => row(l.key, r.id, r.title)).join("")).join("");
+    const el = $(".tv-r.on", app), box = $(".tv-s", app);
+    if (follow && el) box.scrollTo({ top: Math.max(0, el.offsetTop - box.clientHeight / 2 + el.offsetHeight / 2), behavior: "smooth" });
+  }
+  function changed(id = null) {
+    lit = id;
+    $("#hs-save").disabled = !dirty(); $("#hs-undo").hidden = !dirty();
+    drawTv(true);
+  }
+  const drawAll = () => { libs.forEach(drawRows); changed(); };
+
+  libs.forEach((l) => {
+    const box = $("ol", sec(l));
+    reorderable(box, { list: () => l.rows, set: (rows) => { l.rows = rows; }, id: (r) => r.id, name: (r) => r.title, draw: () => drawRows(l), changed,
+      moving: (ids, id) => { l.rows = ids.map((x) => l.rows.find((r) => r.id === x)); changed(id); } });
+    box.addEventListener("change", (e) => {
+      if (!e.target.closest(".hs-who")) return;
+      const r = l.rows.find((x) => x.id === e.target.closest(".ar-row").dataset.id), v = e.target.value;
+      r.home = v !== "friends"; r.shared = v !== "me";
+      changed(r.id);
+    });
+    box.addEventListener("click", (e) => {
+      const b = e.target.closest(".hs-x"); if (!b) return;
+      const i = l.rows.findIndex((x) => x.id === b.closest(".ar-row").dataset.id);
+      l.rows.splice(i, 1);
+      drawRows(l); changed();
+      ($$(".hs-x", box)[Math.min(i, l.rows.length - 1)] || $(".hs-add", sec(l))).focus();
+    });
+    $(".hs-add", sec(l)).onclick = () => addRows(l);
+  });
+
+  async function addRows(l) {
+    let got;
+    const b = $(".hs-add", sec(l)); b.disabled = true;
+    try { got = await api("GET", `/api/home/choices?library=${encodeURIComponent(l.key)}`); } catch (e) { return toast(e.message, true); } finally { b.disabled = false; }
+    // What was taken off here, but not saved yet, can be put back; what was added here can't be added twice.
+    const was = start.find((x) => x.key === l.key).rows, on = new Set(l.rows.map((r) => r.id));
+    const all = (kind) => [...was.filter((r) => r.collection === (kind === "collections")), ...got[kind]].filter((r, i, a) => !on.has(r.id) && a.findIndex((x) => x.id === r.id) === i);
+    const cols = all("collections").sort((x, y) => (y.cid ? 1 : 0) - (x.cid ? 1 : 0) || x.title.localeCompare(y.title, "en", { numeric: true })), own = all("plex");
+    const picks = new Set();
+    modal(`<h2>Add rows to ${esc(l.title)}</h2>
+      ${cols.length > 10 ? `<input type="search" placeholder="Search your collections" aria-label="Search your collections">` : ""}
+      <div class="hs-pick">${cols.map((r) => `<button type="button" data-add="${esc(r.id)}" aria-pressed="false"><span class="ar-art" style="background:linear-gradient(180deg,hsl(${nameHue(r.title)} 70% 48%),hsl(${(nameHue(r.title) + 20) % 360} 60% 14%))">${art(r) ? `<img alt="" loading="lazy" src="${art(r)}" onerror="this.remove()">` : ""}</span><b>${esc(r.title)}</b></button>`).join("")}</div>
+      <p class="muted" data-none hidden>No collection with that name.</p>
+      ${cols.length ? "" : `<p class="muted">${l.rows.some((r) => r.collection) ? "All your collections in this library are on Home." : "There are no collections in this library yet. Build one first, then add it here."}</p>`}
+      ${own.length ? `<p class="muted small" style="margin:18px 0 8px">Rows Plex makes itself</p><div class="hs-chips">${own.map((r) => `<button type="button" data-add="${esc(r.id)}" aria-pressed="false">${esc(r.title)}</button>`).join("")}</div>` : ""}
+      <div class="row end hs-go"><button data-x="no">Cancel</button><button class="primary" data-x="yes" disabled>Add</button></div>`, (el) => {
+      $("#modal").classList.add("wide");
+      const go = $('[data-x="yes"]', el);
+      $$("[data-add]", el).forEach((x) => (x.onclick = () => {
+        const { add } = x.dataset, now = !picks.has(add);
+        if (now) picks.add(add); else picks.delete(add);
+        x.setAttribute("aria-pressed", now);
+        go.disabled = !picks.size; go.textContent = picks.size ? `Add ${plural(picks.size, "row")}` : "Add";
+      }));
+      const q = $("input[type=search]", el);
+      if (q) q.oninput = () => {
+        const t = q.value.trim().toLowerCase();
+        let n = 0;
+        $$(".hs-pick button", el).forEach((x) => { x.hidden = !$("b", x).textContent.toLowerCase().includes(t); n += !x.hidden; });
+        $("[data-none]", el).hidden = !!n;
+      };
+      $('[data-x="no"]', el).onclick = closeModal;
+      go.onclick = () => {
+        const add = [...picks].map((id) => [...cols, ...own].find((r) => r.id === id));
+        closeModal();
+        add.forEach((r) => l.rows.push({ ...r, home: true, shared: true }));
+        drawRows(l); changed(add[add.length - 1].id);
+        const rows = $$(".ar-row", sec(l)).slice(-add.length);
+        rows.forEach((r) => r.classList.add("moved"));
+        rows[0].scrollIntoView({ block: "center" });
+      };
+    });
+  }
+
+  $("#hs-side").onchange = (e) => { side = e.target.value; lit = null; drawTv(); $(".tv-s", app).scrollTop = 0; };
+  const showTab = () => { $(".hs", app).dataset.tab = tab; $$("[data-tab]", $(".hs-tabs")).forEach((b) => b.setAttribute("aria-selected", b.dataset.tab === tab)); };
+  $$(".hs-tabs button", app).forEach((b) => (b.onclick = () => { tab = b.dataset.tab; showTab(); if (tab === "tv") drawTv(true); }));
+  $("#hs-undo").onclick = () => { start.forEach((l, i) => (libs[i].rows = clone(l.rows))); drawAll(); };
+  $("#hs-save").onclick = async (e) => {
+    const btn = e.currentTarget;
+    btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Saving…'; $("#hs-undo").hidden = true;
+    const body = libs.filter((l, i) => sig([l]) !== sig([start[i]])).map((l) => ({
+      key: l.key, rows: l.rows.map(({ id, home, shared }) => ({ id, home, shared })),
+      removed: start.find((x) => x.key === l.key).rows.map((r) => r.id).filter((id) => !l.rows.some((r) => r.id === id)) }));
+    try {
+      const r = await api("POST", "/api/home", { libraries: body });
+      if (r.failed.length) toast(`Saved, except ${r.failed.map((f) => (f.startsWith("one ") || f.startsWith("the ") ? f : `“${f}”`)).join(", ")}. ${r.why || ""}`, true);
+      else toast("Saved. Open Home in Plex again to see it.");
+      if (btn.isConnected) viewHomeScreen();
+    } catch (err) { toast(err.message, true); if (btn.isConnected) { btn.disabled = false; btn.textContent = "Save to Plex"; $("#hs-undo").hidden = false; } }
+  };
+  showTab(); drawAll();
 }
 
 // ---------------------------------------------------------------------------

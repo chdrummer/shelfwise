@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
-from . import arr_memory, config, db, franchises, originals, poster_service, rules, schedule
+from . import arr_memory, config, db, franchises, home_screen, originals, poster_service, rules, schedule
 from .backend import Backend
 
 KIND = "shelfwise-backup"
@@ -52,6 +52,7 @@ def export(backend: Optional[Backend], include_secrets: bool = False) -> dict:
     settings: dict = {}
     hidden = [str(k) for k in (db.get_setting("hidden_libraries") or [])]
     settings["hidden_libraries"] = [libs[k]["name"] for k in hidden if k in libs]
+    settings[home_screen.KEY] = {libs[k]["name"]: v for k, v in (db.get_setting(home_screen.KEY) or {}).items() if k in libs}
     for svc in ("radarr", "sonarr"):
         cur = dict(db.get_setting(svc) or {})
         if cur:
@@ -210,6 +211,12 @@ def restore(data: dict, backend: Optional[Backend], mode: str = "merge", with_se
             if len(hidden) < len(libs):
                 db.set_setting("hidden_libraries", hidden)
                 applied.append("library choices")
+        if isinstance(st.get(home_screen.KEY), dict) and libs:
+            places = {k: [str(r) for r in v] for n, v in st[home_screen.KEY].items() if isinstance(v, list)
+                      for k, l in libs.items() if l["name"].lower() == str(n).lower()}
+            if places:
+                db.set_setting(home_screen.KEY, {**(db.get_setting(home_screen.KEY) or {}), **places})
+                applied.append("places on the Home screen")
         for svc in ("radarr", "sonarr"):
             if isinstance(st.get(svc), dict):
                 cur = dict(db.get_setting(svc) or {})
