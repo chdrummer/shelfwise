@@ -103,3 +103,4 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 - **The library cache** is refreshed by quick change checks, plus a full reload every 6 hours. Don't add per-build full library scans, because the library is large.
 - **Plex can't handle overlapping changes.** `PlexSession` sends every change (not reads) one at a time, first come, first served. Wrap new changes made during a build in `_patiently`, which waits and retries when Plex is busy, and add titles with `_add` (50 at a time). `tests/fake_plex.py` is a pretend Plex server that fails the same way.
 - **Plex calls are slow per request.** Move or remove only what changed: see `plan_moves` and `_remove`.
+- **Filling a new collection in its final order doesn't save time.** Tried on the owner's server (Dec 2026, 500 titles): groups of 50 lose their order, and adding titles one at a time takes 0.9 seconds each, while a move takes about 0.5. So add in groups, then move.

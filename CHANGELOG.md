@@ -4,7 +4,7 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 
 ## 0.6.1 (unreleased)
 
-- **Trying a faster way to make big new collections.** Titles are now added one at a time in the right order, so there should be fewer to move afterwards. The log says how long each new collection took.
+- The log now says how long each new collection took to fill and to put in order.
 
 ## 0.6.0 (2026-12-29)
 

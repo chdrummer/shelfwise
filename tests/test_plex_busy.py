@@ -37,7 +37,7 @@ def test_big_builds_at_the_same_time_all_finish(plex):
     assert [r["message"] for r in out] == ["Created: 160 items (+160 / -0)"] * 6
     assert all(plex.keys(t) == [str(k) for k in ks] for t, ks in want.items())  # all there, in order
     assert plex.most_at_once == 1
-    assert max(n for _, _, n in plex.writes) <= ADD_AT_ONCE
+    assert max(n for _, _, n in plex.writes) == ADD_AT_ONCE
 
 
 def test_error_after_plex_made_it_anyway(plex):
@@ -113,3 +113,11 @@ def test_turns_are_first_come_first_served():
                 time.sleep(0.001)
     [x.join() for x in threads]
     assert order == list(range(8))
+
+
+def test_log_says_how_long_a_new_collection_took(plex, caplog):
+    b = PlexBackend(plex.url, "t")
+    with caplog.at_level("INFO", "shelfwise.plex"):
+        b.apply("1", "Drama", items(range(80, 0, -1)), RULE)
+        b.apply("1", "Drama", items(range(80, 0, -1)), RULE)
+    assert caplog.text.count("Created 'Drama': added 80 titles in") == 1
