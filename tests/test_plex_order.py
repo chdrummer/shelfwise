@@ -11,8 +11,9 @@ from fake_plex import FakePlex
 
 
 class Shuffling(FakePlex):
-    """Answers lookups by id, and forgets the order of titles added before custom order was on.
-    (Our best guess at a real server: its log showed new collections starting in random order.)"""
+    """Like the real server's log: titles added in a group, or before custom order was on, lose their
+    order. `new_titles` is what happens to one added by itself: it goes last, first or anywhere."""
+    new_titles = "last"
 
     def _read(self, path, q, as_json):
         head, _, ks = path.rpartition("/")
@@ -21,11 +22,15 @@ class Shuffling(FakePlex):
         return super()._read(path, q, as_json)
 
     def _write(self, method, path, q):
-        before = {cid: c["mode"] for cid, c in self.cols.items()}
+        before = {cid: (c["mode"], list(c["keys"])) for cid, c in self.cols.items()}
         answer = super()._write(method, path, q)
         for cid, c in self.cols.items():
-            if c["mode"] == 2 and before.get(cid) != 2:
+            mode, had = before.get(cid, (0, []))
+            new = [k for k in c["keys"] if k not in had]
+            if (c["mode"] == 2 and mode != 2) or len(new) > 1 or (new and self.new_titles == "anywhere"):
                 c["keys"].sort(key=int)
+            elif new and self.new_titles == "first":
+                c["keys"][:] = new + had
         return answer
 
 
@@ -47,27 +52,39 @@ def _moves(plex):
     return sum(path.endswith("/move") for _, path, _ in plex.writes)
 
 
+def _build(plex, n):
+    keys, items = _want(n)
+    r = PlexBackend(plex.url, "t").apply("1", "Big", items, {"mode": "sync", "sort": "rating_desc"})
+    assert r["created"] and r["message"] == f"Created: {n} items (+{n} / -0)" and plex.keys("Big") == keys
+
+
 def test_new_collection_needs_no_moves(plex, caplog):
-    keys, items = _want(230)
     with caplog.at_level(logging.INFO, "shelfwise.plex"):
-        r = PlexBackend(plex.url, "t").apply("1", "Big", items, {"mode": "sync", "sort": "rating_desc"})
-    assert r["created"] and r["message"] == "Created: 230 items (+230 / -0)"
-    assert plex.keys("Big") == keys and _moves(plex) == 0
-    assert "Created 'Big': added 230 titles in" in caplog.text
+        _build(plex, 230)
+    assert _moves(plex) == 0
+    assert "Plex keeps the order" in caplog.text and "Created 'Big': added 230 titles in" in caplog.text
 
 
-def test_order_is_still_right_if_plex_ignores_ours(plex):
-    keys, items = _want(120)
-    save = plex._write
+def test_plex_puts_new_titles_in_front(plex, caplog):
+    plex.new_titles = "first"
+    with caplog.at_level(logging.INFO, "shelfwise.plex"):
+        _build(plex, 230)
+    assert _moves(plex) <= 21 and "last one first" in caplog.text
 
-    def jumble(method, path, q):
-        answer = save(method, path, q)
-        if path.endswith("/items"):
-            next(iter(plex.cols.values()))["keys"].sort(key=int)
-        return answer
-    plex._write = jumble
-    PlexBackend(plex.url, "t").apply("1", "Big", items, {"mode": "sync", "sort": "rating_desc"})
-    assert plex.keys("Big") == keys and _moves(plex) > 50
+
+def test_back_to_groups_if_plex_mixes_them_up(plex, caplog):
+    plex.new_titles = "anywhere"
+    with caplog.at_level(logging.INFO, "shelfwise.plex"):
+        _build(plex, 230)
+    assert "in groups" in caplog.text and _moves(plex) > 100
+    adds = [n for method, path, n in plex.writes if path.endswith("/items")]
+    assert adds == [1] * 20 + [50] * 4 + [9]
+
+
+def test_small_collection_and_a_busy_plex(plex):
+    plex.fail = [None] * 4 + [500, None, None, 500]
+    _build(plex, 12)
+    assert _moves(plex) == 0
 
 
 def test_switching_to_custom_order_can_fail_first(plex, monkeypatch):

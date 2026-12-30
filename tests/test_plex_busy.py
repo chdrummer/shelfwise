@@ -37,7 +37,7 @@ def test_big_builds_at_the_same_time_all_finish(plex):
     assert [r["message"] for r in out] == ["Created: 160 items (+160 / -0)"] * 6
     assert all(plex.keys(t) == [str(k) for k in ks] for t, ks in want.items())  # all there, in order
     assert plex.most_at_once == 1
-    assert max(n for _, _, n in plex.writes) == ADD_AT_ONCE
+    assert max(n for _, _, n in plex.writes) <= ADD_AT_ONCE
 
 
 def test_error_after_plex_made_it_anyway(plex):

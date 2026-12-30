@@ -19,6 +19,7 @@ from .media import Item, Library, clean_filters, matches
 
 log = logging.getLogger("shelfwise.plex")
 
+TRY_IN_ORDER = 20          # titles to add one by one before checking that Plex keeps their order
 ADD_AT_ONCE = 50           # titles per request when filling a collection
 WRITE_TIMEOUT = 120        # seconds to let Plex finish a change
 BUSY_WAITS = (3, 10, 30)   # seconds to wait before trying a change again
@@ -439,8 +440,8 @@ class PlexBackend(Backend):
                 return {"status": "empty", "message": "Nothing matched, so no collection was created."}
             progress.report(35, "Adding titles")
             started = time.time()
-            # In a chosen order: start with one title and switch to custom order before adding the rest,
-            # so Plex can keep them in the order they arrive. Moving them afterwards takes a request each.
+            # In a chosen order: start with one title and switch to custom order before adding the rest
+            # one by one, so Plex can keep them in the order they arrive. (It doesn't for groups of 50.)
             first = self._fetch(want[:1 if rule.get("sort") else ADD_AT_ONCE])
             half_made: list = []
 
@@ -459,7 +460,11 @@ class PlexBackend(Backend):
                     self._patiently(title, lambda: col.sortUpdate("custom"))
                 except Exception as e:  # _set_order tries again
                     log.info("Couldn't switch '%s' to custom order before filling it: %s", title, e)
-            self._add(col, [k for k in want if k not in have])
+            rest = [k for k in want if k not in have]
+            if rule.get("sort"):
+                self._add_in_order(col, rest)
+            else:
+                self._add(col, rest)
             filled = time.time()
             progress.report(60)
             added = len(want)
@@ -553,6 +558,36 @@ class PlexBackend(Backend):
 
             self._patiently(col.title, lambda: col.addItems(left), all_in)
             progress.report(0, lo=35, hi=55, done=i + ADD_AT_ONCE, total=len(keys))
+
+    def _add_in_order(self, col, keys: list[str]):
+        """Fill a new collection one title at a time, as long as Plex turns out to keep their order."""
+        def one_by_one(ks, so_far):
+            for i in range(0, len(ks), ADD_AT_ONCE):
+                for n, o in enumerate(self._fetch(ks[i:i + ADD_AT_ONCE]), 1):
+                    self._patiently(col.title, lambda: col.addItems([o]),
+                                    lambda: str(o.ratingKey) in self.collection_keys_for(col))
+                    if n % 5 == 0:
+                        progress.report(0, lo=35, hi=55, done=so_far + i + n, total=len(keys))
+
+        first, rest = keys[:TRY_IN_ORDER], keys[TRY_IN_ORDER:]
+        started = time.time()
+        one_by_one(first, 0)
+        if not rest:
+            return
+        each = (time.time() - started) / len(first)
+        place = {k: n for n, k in enumerate(first)}
+        got = [place[k] for k in self.collection_keys_for(col) if k in place]
+        if got == sorted(got):
+            log.info("Filling '%s' one title at a time: Plex keeps the order (%.2f seconds each)", col.title, each)
+            one_by_one(rest, len(first))
+        elif got == sorted(got, reverse=True):
+            log.info("Filling '%s' one title at a time, last one first: Plex puts new titles in front "
+                     "(%.2f seconds each)", col.title, each)
+            one_by_one(rest[::-1], len(first))
+        else:
+            log.info("Filling '%s' in groups: Plex doesn't keep the order (%.2f seconds each, came out as %s)",
+                     col.title, each, got)
+            self._add(col, rest)
 
     def _remove(self, col, keys: list[str], gone: Optional[list] = None) -> tuple[int, list[str]]:
         """Remove titles from a collection. If Plex refuses, retry once per title, then skip

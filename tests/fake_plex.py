@@ -28,6 +28,7 @@ class FakePlex:
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            disable_nagle_algorithm = True  # otherwise every answer waits 40 ms
 
             def log_message(self, *a):
                 pass
