@@ -74,7 +74,8 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
   2. Add a `<Changes>` entry to `unraid/shelfwise.xml`.
   3. Update the versions table in `README.md`.
   4. Point the `<Screenshot>` lines in `unraid/shelfwise.xml` at the newest `docs/*-vN.png` files if the UI changed (now `-v4`; `-v3` can go at the release after 0.6.0). Keep the previous set for one more release, because Community Apps keeps using the old links until it refreshes.
-  5. Give the owner the release text.
+  5. Update the locked versions in `requirements.txt` (the command is at its top; edit ranges in `requirements.in`) and run the tests with them. They don't update by themselves, so security fixes only arrive this way.
+  6. Give the owner the release text.
 
   The owner then publishes at github.com/chdrummer/shelfwise/releases/new: tag `vX.Y.Z` ("Create new tag on publish"), title "Shelfwise X.Y.Z". Afterwards, Claude checks the tag build with `gh`.
 - **Every change** gets a line under the newest "(unreleased)" heading in `CHANGELOG.md`. A hidden `<!-- app: link=… label=… icon=… text=… -->` note makes it a card in the What's new window. Icons are listed in `NEWS_ICONS` in `app.js`.
@@ -99,6 +100,8 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 - Plain, friendly wording in the UI. No jargon.
 - **API keys are masked** in the UI.
 - **The Plex token stays on the server.**
+- **Changes only come from our own pages** (`from_another_site` in `app/main.py`). Every `fetch` in `app.js` that changes something must send the `X-Shelfwise` header; `api()` does.
+- **Plex can be off.** `backend()` answers from the last try and reconnects in the background, and `PlexSession` fails reads right away for 10 seconds after Plex couldn't be reached. Don't make pages wait for Plex.
 - **Logs blank out secrets.** Add any new secret setting to the Redact filter in `app/logs.py`.
 - **The library cache** is refreshed by quick change checks, plus a full reload every 6 hours. Don't add per-build full library scans, because the library is large.
 - **Plex can't handle overlapping changes.** `PlexSession` sends every change (not reads) one at a time, first come, first served. Wrap new changes made during a build in `_patiently`, which waits and retries when Plex is busy, and add titles with `_add` (50 at a time). `tests/fake_plex.py` is a pretend Plex server that fails the same way.

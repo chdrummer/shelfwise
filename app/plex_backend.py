@@ -21,11 +21,17 @@ log = logging.getLogger("shelfwise.plex")
 
 ADD_AT_ONCE = 50           # titles per request when filling a collection
 WRITE_TIMEOUT = 120        # seconds to let Plex finish a change
+CONNECT_TIMEOUT = 5        # seconds to get through to Plex at all
+AWAY_FOR = 10              # seconds to leave Plex alone after it couldn't be reached
 BUSY_WAITS = (3, 10, 30)   # seconds to wait before trying a change again
 
 
 class PlexBusy(Exception):
     """Plex kept failing or not answering, even after waiting."""
+
+
+class PlexAway(requests.ConnectTimeout):
+    """Not asked, because Plex couldn't be reached a moment ago."""
 
 
 def is_busy(e: Exception) -> bool:
@@ -37,10 +43,10 @@ def is_busy(e: Exception) -> bool:
 
 def error_text(e: Exception) -> str:
     """A build error in plain words, without the long request address Plex errors come with."""
+    if isinstance(e, requests.ConnectionError) or isinstance(e.__cause__, requests.ConnectionError):
+        return "Couldn't reach Plex. Check that it's running."
     if isinstance(e, PlexBusy) or is_busy(e):
         return "Plex was too busy to finish. What went through is kept, and the next build does the rest."
-    if isinstance(e, requests.ConnectionError):
-        return "Couldn't reach Plex. Check that it's running."
     if isinstance(e, PlexApiException):
         return f"Plex answered with an error: {str(e).split(';')[0][:200]}"
     return f"{e.__class__.__name__}: {e}"
@@ -72,14 +78,45 @@ _turns = _Turns()  # shared by every connection to Plex
 
 class PlexSession(requests.Session):
     """Sends changes to Plex one at a time. Plex can only save one at once, and answers with an error
-    or not at all when a big one has to wait for others. Reading still happens side by side."""
+    or not at all when a big one has to wait for others. Reading still happens side by side.
 
-    def request(self, method, url, **kwargs):
+    When the machine Plex runs on is off, every request would wait for an answer that never comes, and a
+    page needs dozens. So after one couldn't get through, reads fail right away for a few seconds."""
+
+    def __init__(self):
+        super().__init__()
+        self._away_until = 0.0
+        self._away_lock = threading.Lock()
+
+    def request(self, method, url, even_if_away=False, **kwargs):
         if method.upper() in ("GET", "HEAD", "OPTIONS"):
-            return super().request(method, url, **kwargs)
+            with self._away_lock:
+                if self._away_until and not even_if_away:
+                    if time.time() < self._away_until:
+                        raise PlexAway("Plex can't be reached")
+                    self._away_until = time.time() + AWAY_FOR  # this one looks again; others don't wait for it
+            return self._send(method, url, **kwargs)
         kwargs["timeout"] = max(kwargs.get("timeout") or 0, WRITE_TIMEOUT)
         with _turns:
-            return super().request(method, url, **kwargs)
+            return self._send(method, url, **kwargs)
+
+    def _send(self, method, url, **kwargs):
+        t = kwargs.get("timeout")
+        if isinstance(t, (int, float)):
+            kwargs["timeout"] = (min(t, CONNECT_TIMEOUT), t)
+        started = time.time()
+        try:
+            r = super().request(method, url, **kwargs)
+        except requests.ConnectionError as e:
+            # Only when it took a while: a Plex that's restarting says no at once, and is back soon.
+            no_way_in = isinstance(e, requests.ConnectTimeout) or "NewConnectionError" in str(e)
+            self._away_until = time.time() + AWAY_FOR if no_way_in and time.time() - started >= 1 else 0.0
+            raise
+        except requests.RequestException:
+            self._away_until = 0.0  # it got through, just not in time
+            raise
+        self._away_until = 0.0
+        return r
 
 
 def _to_item(p) -> Item:
@@ -208,7 +245,8 @@ class PlexBackend(Backend):
 
     def reachable(self) -> bool:
         try:
-            return self.session.get(f"{self.url}/identity", headers={"X-Plex-Token": self.token}, timeout=10).ok
+            return self.session.get(f"{self.url}/identity", headers={"X-Plex-Token": self.token}, timeout=10,
+                                    even_if_away=True).ok
         except Exception:
             return False
 

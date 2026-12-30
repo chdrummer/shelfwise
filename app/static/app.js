@@ -12,7 +12,7 @@ const S = { status: null, meta: null, libs: [], lib: localStorage.getItem("sw.li
 // ---------------------------------------------------------------------------
 async function api(method, path, body) {
   const res = await fetch(path, {
-    method, headers: body ? { "Content-Type": "application/json" } : {},
+    method, headers: { "X-Shelfwise": "1", ...(body ? { "Content-Type": "application/json" } : {}) },  // see from_another_site
     body: body ? JSON.stringify(body) : undefined,
   });
   let data = null;
@@ -412,11 +412,15 @@ function viewSetup(params) {
   const step = params.get("step") || (S.status.connected ? "extras" : "connect");
   const dots = (n) => `<div class="steps">${[1, 2, 3].map((i) => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</div>`;
   if (step === "connect") {
-    app.innerHTML = `<div class="setup">${dots(1)}
+    const away = S.status.error;  // connected before, but Plex can't be reached now
+    app.innerHTML = `<div class="setup">${away ? "" : dots(1)}
       <img class="logo" src="/static/icon.svg" alt="">
-      <h1>Welcome to ${esc(APP())}</h1>
+      ${away ? `<h1>Can't connect to Plex</h1>
+      <p class="lead">Your collections and settings are safe. ${esc(APP())} opens by itself as soon as Plex answers.</p>
+      <p class="muted small"><span class="spinner small-spin"></span> ${esc(away)}</p>
+      <button id="plex-signin">Sign in again</button>` : `<h1>Welcome to ${esc(APP())}</h1>
       <p class="lead">Build and manage Plex collections in a few clicks. You'll see exactly what goes in before anything changes.</p>
-      <button class="primary big" id="plex-signin">Sign in with Plex</button>
+      <button class="primary big" id="plex-signin">Sign in with Plex</button>`}
       <div id="signin-state" class="muted small" style="margin-top:14px"></div>
       <details class="more"><summary>Other ways to connect</summary>
         <div class="card stack">
@@ -433,6 +437,7 @@ function viewSetup(params) {
         await afterConnect(); } catch (e) { toast(e.message, true); }
     };
     $("#demo-go").onclick = async () => { await api("POST", "/api/setup/demo"); await afterConnect(); };
+    if (away) waitForPlex();
     return;
   }
   if (step === "extras") {
@@ -462,6 +467,16 @@ function viewSetup(params) {
     <div class="row" style="justify-content:center"><a class="btn primary big" href="#/packs">Pick some starter packs</a><a class="btn big" href="#/edit/new">Make my own</a></div>
     <p class="small muted" style="margin-top:20px">Coming from Kometa? <a href="#/import">Import your config</a>. You can change libraries later in Settings.</p></div>`;
   libraryPicker($("#setup-libs"));
+}
+
+function waitForPlex() {
+  const here = $(".setup");
+  setTimeout(async () => {
+    if (!here.isConnected) return;
+    try { await refreshStatus(); } catch { /* Shelfwise is restarting: look again */ }
+    if (!here.isConnected || location.hash.includes("step=")) return;
+    if (S.status.connected) location.hash = "#/"; else waitForPlex();
+  }, 4000);
 }
 
 async function afterConnect() {
@@ -1135,7 +1150,7 @@ async function loadPosterPreview(imgEl, warnEl, rule) {
   const n = ++posterSeq;
   imgEl.classList.add("busy");
   try {
-    const res = await fetch("/api/poster/preview", { method: "POST", headers: { "Content-Type": "application/json" },
+    const res = await fetch("/api/poster/preview", { method: "POST", headers: { "X-Shelfwise": "1", "Content-Type": "application/json" },
       body: JSON.stringify({ ...rule, name: rule.name || "Untitled" }) });
     if (n !== posterSeq) return;
     if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.detail || "Preview failed"); }
@@ -1982,7 +1997,8 @@ async function viewEditor(id, params) {
     }
     if (build) {
       let ask;
-      try { ask = await askTakeOver({ rules: [rule] }); } catch (e) { return toast(e.message, true); }
+      try { ask = await askTakeOver({ rules: [rule] }); }
+      catch { ask = {}; }  // Plex isn't answering: save it anyway. A build never takes one over without asking.
       if (!ask) return;
       if (ask.take_over) rule.take_over = true;
     }
@@ -1995,6 +2011,7 @@ async function viewEditor(id, params) {
       const res = await (row ? send("PUT", `/api/collections/${row.id}`, body) : send("POST", "/api/collections", body));
       if (res.result) toast(res.result.message, ["error", "held"].includes(res.result.status), seeChange(res.result, res.id));
       else toast("Saved");
+      if (res.note) toast(res.note, true);
       if (btn.isConnected) location.hash = "#/";  // still on this page
     } catch (e) { toast(e.message, true); btn.disabled = false; btn.textContent = label; }
   }

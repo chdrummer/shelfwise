@@ -96,7 +96,7 @@ class FakePlex:
                 self.writing -= 1
 
     def _read(self, path, q, as_json):
-        if path == "/":
+        if path in ("/", "/identity"):
             return 200, ROOT
         if path in ("/library", "/library/"):
             return 200, '<MediaContainer identifier="com.plexapp.plugins.library" title1="Library"/>'

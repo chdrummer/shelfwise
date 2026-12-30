@@ -4,6 +4,11 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new f
 
 ## 0.6.1 (unreleased)
 
+- **Other websites can't send commands to Shelfwise.** Before, a bad website open in your browser could have changed things in Shelfwise without you noticing, like disconnecting Plex. Changes are now only accepted from Shelfwise's own pages. Scripts, Radarr and Sonarr keep working as before.
+- **Quicker when Plex is off.** Pages no longer hang while your Plex server is switched off or can't be reached. If Shelfwise starts before Plex does, it says so and opens by itself once Plex answers, instead of asking you to sign in again.
+- **Fixed: Save and build with Plex off.** The collection was saved, but you only saw an error. Now it says it's saved but not built yet, and tries again by itself later.
+- **Fixed: two collections with the same name.** Renaming a collection to a name you already use in that library is no longer possible, because both would change the same collection in Plex.
+- Every build of Shelfwise now uses the same tested versions of the software it's made with, so an update to one of those can't break it by surprise.
 - The log now says how long each new collection took to fill and to put in order.
 
 ## 0.6.0 (2026-12-29)

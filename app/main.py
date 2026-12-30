@@ -12,6 +12,7 @@ from typing import Optional
 
 from apscheduler.schedulers.background import BackgroundScheduler
 import httpx
+import requests
 from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -50,6 +51,10 @@ app = FastAPI(title=config.APP_NAME, version=config.VERSION, docs_url="/api/docs
 _backend: Optional[Backend] = None
 _backend_lock = threading.Lock()
 _backend_error: Optional[str] = None
+_connect_lock = threading.Lock()  # one try at a time; the rest use its answer
+_connect_failed = 0.0             # when connecting last failed (0: it hasn't)
+_connect_again = 10               # seconds before looking again
+_connection_no = 0                # goes up when someone connects or disconnects
 
 
 def _connect_from_settings() -> Optional[Backend]:
@@ -67,25 +72,52 @@ def _connect_from_settings() -> Optional[Backend]:
         _backend_error = None
         return b
     except Exception as e:
-        _backend_error = f"Couldn't reach Plex at {conn.get('url')}: {e.__class__.__name__}"
-        log.warning(_backend_error)
+        from plexapi.exceptions import Unauthorized
+        _backend_error = (f"Plex at {conn.get('url')} doesn't accept the saved sign-in any more. Sign in again."
+                          if isinstance(e, Unauthorized) else
+                          f"Couldn't reach Plex at {conn.get('url')}. Check that it's running.")
+        log.warning("%s (%s)", _backend_error, e.__class__.__name__)
         return None
 
 
-def backend(required: bool = True) -> Optional[Backend]:
-    global _backend
-    with _backend_lock:
-        if _backend is None:
-            _backend = _connect_from_settings()
-        if _backend is None and required:
-            raise HTTPException(409, _backend_error or "Not connected to Plex yet.")
-        return _backend
+def backend(required: bool = True, wait: bool = False) -> Optional[Backend]:
+    """The connection to Plex. If the last try failed, pages get that answer right away while another
+    try runs in the background. wait: try now instead (for scheduled builds)."""
+    b = _backend
+    if b is None:
+        if wait or not _connect_failed:
+            b = _connect()
+        elif time.time() - _connect_failed >= _connect_again and not _connect_lock.locked():
+            threading.Thread(target=_connect, kwargs={"warm": True}, daemon=True).start()
+    if b is None and required:
+        raise HTTPException(409, _backend_error or "Not connected to Plex yet.")
+    return b
+
+
+def _connect(warm: bool = False) -> Optional[Backend]:
+    global _backend, _connect_failed
+    asked = time.time()
+    with _connect_lock:
+        if _backend is not None or _connect_failed > asked:  # settled while waiting for the lock
+            return _backend
+        no = _connection_no
+        b = _connect_from_settings()
+        with _backend_lock:
+            if no != _connection_no:  # someone signed in or disconnected in the meantime
+                return _backend
+            _backend = b
+            _connect_failed = time.time() if b is None and _backend_error else 0.0
+    if b is not None and warm:
+        log.info("Connected to Plex")
+        b.warm(hidden_libraries())
+    return b
 
 
 def set_backend(b: Optional[Backend]):
-    global _backend
+    global _backend, _backend_error, _connect_failed, _connection_no
     with _backend_lock:
-        _backend = b
+        _backend, _backend_error, _connect_failed = b, None, 0.0
+        _connection_no += 1
 
 
 # ---------------------------------------------------------------------------
@@ -106,6 +138,41 @@ async def basic_auth(request: Request, call_next):
         if not ok:
             return Response(status_code=401, headers={"WWW-Authenticate": 'Basic realm="Shelfwise"'})
     return await call_next(request)
+
+
+# ---------------------------------------------------------------------------
+# Other websites
+# ---------------------------------------------------------------------------
+def from_another_site(request: Request) -> bool:
+    """A change sent by a page that isn't Shelfwise. Browsers let any website send requests to addresses in
+    your network, with your saved password. They don't let it add headers of its own though, so our pages
+    add one. Scripts and other apps don't send what browsers do (Origin, Sec-Fetch-Site), and still work."""
+    if request.method in ("GET", "HEAD", "OPTIONS") or request.url.path.startswith("/api/webhook/"):
+        return False
+    h = request.headers
+    if h.get("x-shelfwise"):
+        return False
+    if h.get("sec-fetch-site"):
+        return h["sec-fetch-site"] not in ("same-origin", "none")
+    origin = h.get("origin")
+    return bool(origin) and origin.partition("://")[2].lower() != h.get("host", "").lower()
+
+
+@app.middleware("http")
+async def only_our_pages(request: Request, call_next):
+    if from_another_site(request):
+        log.warning("Blocked a request to %s from another website (%s)", request.url.path,
+                    request.headers.get("origin", "unknown")[:200])
+        return JSONResponse({"detail": "Shelfwise only takes changes from its own pages. Reload the page and try again."},
+                            status_code=403)
+    return await call_next(request)
+
+
+@app.exception_handler(requests.RequestException)
+async def plex_error(request: Request, exc: requests.RequestException):
+    from .plex_backend import error_text
+    log.warning("%s: %s", request.url.path, log_files.clean(f"{exc.__class__.__name__}: {exc}")[:300])
+    return JSONResponse({"detail": error_text(exc)}, status_code=503)
 
 
 @app.exception_handler(rules.RuleError)
@@ -743,20 +810,38 @@ def _with_default_poster(r: dict) -> dict:
     return r
 
 
+def _check_name(rule: dict, cid: Optional[int] = None):
+    """Two collections with one name would fight over the same one in Plex."""
+    if any(originals.spot(c["rule"]) == originals.spot(rule) for c in db.list_collections() if c["id"] != cid):
+        raise HTTPException(400, f"You already have a collection called “{rule['name']}” in this library.")
+
+
+def _build_saved(cid: int) -> dict:
+    """Build a collection that was just saved. If that fails, say that saving worked."""
+    try:
+        res = rules.run_one(cid, backend())
+    except HTTPException as e:  # not connected: note it like any failed build, so it's tried again
+        res = {"status": "error", "message": str(e.detail)}
+        db.record_run(cid, "error", res["message"])
+    if res.get("status") == "error":
+        rule = db.get_collection(cid)["rule"]
+        alone = rule["enabled"] and rule["schedule"] != "manual" and not rule.get("draft")
+        res["message"] = (f"Saved, but not built yet. {res['message'].rstrip('.')}. "
+                          + ("Shelfwise will try again by itself." if alone else "Build it again later."))
+    return res
+
+
 @app.post("/api/collections")
 def create_collection(body: dict = Body(...)):
     rule = rules.normalize(_with_default_poster(body.get("rule", body)))
-    existing = [c for c in db.list_collections()
-                if c["rule"]["name"].lower() == rule["name"].lower() and c["rule"]["library"] == rule["library"]]
-    if existing:
-        raise HTTPException(400, f"You already have a collection called “{rule['name']}” in this library.")
+    _check_name(rule)
     row = db.add_collection(rule)
-    b = backend(required=bool(body.get("build")))
+    b = backend(required=False)
     moves = rules.place_new_last(rule["library"], [row["id"]])
     if b is not None:
         rules.push_sort_titles(moves, b)
     if body.get("build"):
-        row["result"] = rules.run_one(row["id"], b)
+        row["result"] = _build_saved(row["id"])
     return db.get_collection(row["id"]) | ({"result": row["result"]} if "result" in row else {})
 
 
@@ -807,16 +892,20 @@ def update_collection(cid: int, body: dict = Body(...)):
         raise HTTPException(404, "Not found.")
     rule = rules.normalize(body.get("rule", body))
     renamed = old["rule"]["name"] != rule["name"] or old["rule"]["library"] != rule["library"]
+    if renamed:
+        _check_name(rule, cid)
     row = db.update_collection(cid, rule)
+    note = None
     if renamed and body.get("remove_old"):
         try:
             if not originals.someone_elses(old["rule"], backend()):
                 backend().delete_collection(old["rule"]["library"], old["rule"]["name"])
         except Exception as e:
             log.warning("Couldn't remove renamed collection: %s", e)
+            note = f"The old “{old['rule']['name']}” couldn't be removed, so it's still in Plex. Delete it there."
     if body.get("build"):
-        row["result"] = rules.run_one(cid, backend())
-    return row
+        row["result"] = _build_saved(cid)
+    return {**row, "note": note} if note else row
 
 
 @app.post("/api/collections/selected")
@@ -1270,7 +1359,7 @@ def plex_answers(b: Backend) -> bool:
 
 
 def scheduled_tick():
-    b = backend(required=False)
+    b = backend(required=False, wait=True)
     if b is None:
         return
     def done(cid, res):
