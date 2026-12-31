@@ -67,11 +67,70 @@ def test_token_refresh(creds):
     assert db.get_setting("trakt_auth")["user"] == "brandon"
 
 
-def test_missing_secret(client):
-    db.set_setting("trakt_client_id", "cid")
+def _fake(answer, seen=None):
+    def handler(req):
+        body = json.loads(req.content) if req.content else {}
+        if seen is not None:
+            seen.append((req.method, str(req.url), body, req.headers.get("trakt-api-key")))
+        return answer(req, body)
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_every_sign_in_step_uses_trakts_new_address_and_no_secret_is_needed(creds):
     db.set_setting("trakt_client_secret", None)
-    with pytest.raises(trakt_auth.TraktAuthError, match="Client Secret"):
-        trakt_auth.start()
+    seen = []
+
+    def answer(req, body):
+        if req.url.path == "/oauth/device/code":
+            return httpx.Response(200, json={"device_code": "dev", "user_code": "AB", "expires_in": 600, "interval": 5})
+        if req.url.path in ("/oauth/device/token", "/oauth/token"):
+            return httpx.Response(200, json={"access_token": "tok", "refresh_token": "ref", "expires_in": 604800, "created_at": time.time()})
+        return httpx.Response(200, json={"user": {"username": "b"}})
+    c = _fake(answer, seen)
+    assert trakt_auth.start(client=c)["url"] == "https://auth.trakt.tv/activate"
+    assert trakt_auth.poll(client=c)["state"] == "done"
+    db.set_setting("trakt_auth", {**db.get_setting("trakt_auth"), "expires_at": 0})
+    assert trakt_auth.token(client=c) == "tok"
+    trakt_auth.sign_out(client=c)
+    assert [(m, u) for m, u, _, _ in seen] == [
+        ("POST", "https://auth.trakt.tv/oauth/device/code"), ("POST", "https://auth.trakt.tv/oauth/device/token"),
+        ("GET", "https://api.trakt.tv/users/settings"), ("POST", "https://auth.trakt.tv/oauth/token"),
+        ("POST", "https://auth.trakt.tv/oauth/revoke")]
+    assert all("client_secret" not in b and k == "cid" for _, _, b, k in seen)
+
+
+@pytest.mark.parametrize("status, body, state", [
+    (400, None, "waiting"), (400, {"error": "authorization_pending"}, "waiting"), (400, {"error": "slow_down"}, "waiting"),
+    (429, None, "waiting"), (400, {"error": "expired_token"}, "expired"), (410, None, "expired"),
+    (400, {"error": "access_denied"}, "denied"), (418, None, "denied")])
+def test_answers_while_waiting_for_the_code(creds, status, body, state):
+    trakt_auth._pending.update(device_code="dev", interval=5, expires=time.time() + 600, next=0.0)
+    c = _fake(lambda req, b: httpx.Response(status, json=body) if body else httpx.Response(status))
+    assert trakt_auth.poll(client=c)["state"] == state
+
+
+def test_rejected_app(creds):
+    trakt_auth._pending.update(device_code="dev", interval=5, expires=time.time() + 600, next=0.0)
+    c = _fake(lambda req, b: httpx.Response(401))
+    with pytest.raises(trakt_auth.TraktAuthError, match="GitHub"):
+        trakt_auth.start(client=c)
+    with pytest.raises(trakt_auth.TraktAuthError, match="leave it empty"):
+        trakt_auth.poll(client=c)
+    db.set_setting("trakt_client_secret", None)
+    trakt_auth._pending["next"] = 0
+    with pytest.raises(trakt_auth.TraktAuthError, match="add it too"):
+        trakt_auth.poll(client=c)
+
+
+def test_sign_in_from_before_trakts_move(creds):
+    """Trakt no longer refreshes those: they work until they run out, then it says to sign in again."""
+    c = _fake(lambda req, b: httpx.Response(400, json={"error": "invalid_grant", "error_description": "session not found"}))
+    auth = {"access_token": "old", "refresh_token": "ref", "lifetime": 86400}
+    db.set_setting("trakt_auth", {**auth, "expires_at": time.time() + 60})
+    assert trakt_auth.token(client=c) == "old"
+    db.set_setting("trakt_auth", {**auth, "expires_at": time.time() - 60})
+    with pytest.raises(trakt_auth.TraktAuthError, match="Sign in to Trakt again"):
+        trakt_auth.token(client=c)
 
 
 def _movie(i):

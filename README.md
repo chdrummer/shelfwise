@@ -118,7 +118,7 @@ services:
 | --- | --- | --- |
 | Your library | nothing | genre, decade, year range, studio, network (TV), actor, director, content rating, watched/unwatched, recently added, minimum rating |
 | TMDB | free API key | trending, popular, top rated, now playing, any list, any collection (franchise), keyword |
-| Trakt | free Client ID (plus Client Secret to sign in) | trending, popular, most watched / recommended / collected by period, box office, any public list; signed in: recommended for you, your watchlist, your collection, your private lists |
+| Trakt | free Client ID from [developer.trakt.tv/apps](https://developer.trakt.tv/apps) (needs a linked GitHub account) | trending, popular, most watched / recommended / collected by period, box office, any public list; signed in: recommended for you, your watchlist, your collection, your private lists |
 | MDBList | nothing (free key optional) | any public list link; with a key, pick from your own lists or search MDBList |
 | Streaming services | TMDB key | what's on Netflix, Disney+, Max, Prime Video and more in your country, mixed with genres, years and ratings (streaming data by [JustWatch](https://www.justwatch.com), through TMDB) |
 | IMDb | nothing | award winners and nominees (Oscars, Golden Globes, BAFTA, Cannes, Emmys…), Top 250 and other charts, any public list |

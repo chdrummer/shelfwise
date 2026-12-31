@@ -828,8 +828,19 @@ class PlexBackend(Backend):
     def move_home_row(self, lib_key: str, row_id: str, after: Optional[str]) -> None:
         # Not /manage/move, as Plex's documentation says: that one answers but does nothing.
         path = self._manage(lib_key, f"/{urllib.parse.quote(row_id)}/move")
-        self._patiently(row_id, lambda: self.server.query(path, method=self.session.put,
-                                                          params={"after": after} if after else None))
+
+        def put(after):
+            self._patiently(row_id, lambda: self.server.query(path, method=self.session.put,
+                                                              params={"after": after} if after else None))
+        if after:
+            return put(after)
+        # Without `after` it would land above Continue Watching. Plex leaves that one out of its list, but does
+        # accept its name here (found by Kometa, their #4131).
+        try:
+            put({"movie": "movie.inprogress", "show": "tv.ondeck"}.get(self._section(lib_key).type))
+        except (BadRequest, NotFound) as e:
+            log.info("Plex didn't take Continue Watching as a neighbor (%s); moving the row to the top", str(e)[:120])
+            put(None)
 
     def plex_pass(self) -> Optional[bool]:
         return getattr(self.server, "myPlexSubscription", None)

@@ -490,7 +490,8 @@ def _trakt_page(path: str, headers: dict, params: dict) -> tuple[list, Optional[
     if r.status_code == 401:
         raise SourceError("Trakt wants you signed in for this (Settings → Trakt), or the Client ID is wrong.")
     if r.status_code == 403:
-        raise SourceError("Trakt rejected the Client ID, or the list is private.")
+        raise SourceError("Trakt rejected the Client ID, or the list is private. If it worked before, check at "
+                          "developer.trakt.tv/apps that your GitHub account is linked: Trakt needs that for every app.")
     if r.status_code == 404:
         raise SourceError("Trakt couldn't find that list.")
     if r.status_code == 420:
@@ -603,7 +604,8 @@ def test_service(service: str, key: str) -> str:
             r = httpx.get("https://api.trakt.tv/movies/trending", params={"limit": 1}, timeout=TIMEOUT,
                           headers={**UA, "trakt-api-version": "2", "trakt-api-key": key})
             if r.status_code in (401, 403):
-                raise SourceError("Trakt says this Client ID isn't valid. Use the Client ID (not the Client Secret) from your Trakt app.")
+                raise SourceError("Trakt says this Client ID isn't valid. Use the Client ID (not the Client Secret) from your Trakt "
+                                  "app, and check at developer.trakt.tv/apps that your GitHub account is linked.")
             r.raise_for_status()
             row = (r.json() or [{}])[0]
             title = (row.get("movie") or {}).get("title", "something")

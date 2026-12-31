@@ -20,6 +20,7 @@ class FakePlex:
         self.per_title, self.per_move = per_title, per_move
         self.cols: dict[int, dict] = {}
         self.hubs: dict[str, list] = {}  # rows of the library: [recommended, own home, friends' home]
+        self.unlisted: set = set()     # rows Plex has but leaves out of its list
         self.fail: list = []          # statuses to answer the next changes with
         self.fail_after_saving = False
         self.writing = self.most_at_once = 0
@@ -121,7 +122,7 @@ class FakePlex:
         if path == "/hubs/sections/1/manage" and "metadataItemId" not in q:
             return 200, self._wrap("".join(
                 f'<Hub identifier="{h}" title={quoteattr(self.cols[int(h.rsplit(".", 1)[-1])]["title"] if h.startswith("custom") else h)} '
-                f'promotedToRecommended="{v[0]}" promotedToOwnHome="{v[1]}" promotedToSharedHome="{v[2]}"/>' for h, v in self.hubs.items()))
+                f'promotedToRecommended="{v[0]}" promotedToOwnHome="{v[1]}" promotedToSharedHome="{v[2]}"/>' for h, v in self.hubs.items() if h not in self.unlisted))
         if path.startswith("/hubs/sections/1/manage"):
             cid = int(q.get("metadataItemId") or path.rsplit(".", 1)[-1])
             home = self.cols[cid].get("home", 0)
@@ -175,6 +176,8 @@ class FakePlex:
         row = re.fullmatch(r"/hubs/sections/1/manage/([^/]+)(/move)?", path)
         if row and row[1] in self.hubs:
             if row[2]:
+                if q.get("after") and q["after"] not in self.hubs:
+                    return 400, "Bad Request"
                 rest = [h for h in self.hubs if h != row[1]]
                 rest.insert(rest.index(q["after"]) + 1 if q.get("after") else 0, row[1])
                 self.hubs = {h: self.hubs[h] for h in rest}

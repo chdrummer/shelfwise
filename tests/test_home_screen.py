@@ -176,6 +176,43 @@ def test_changes_in_plex(plex):
     assert [r["title"] for r in home_screen.page(b, [lib])["libraries"][0]["rows"]] == ["movie.recentlyadded"]
 
 
+def test_rows_stay_below_continue_watching(plex):
+    """Plex leaves Continue Watching out of its list, so a row above it can't be seen."""
+    b = PlexBackend(plex.url, "t")
+    items = [Item(key="1", title="Movie 1")]
+    for n in ("One", "Two", "Three"):
+        b.apply("1", n, items, {"mode": "sync"})
+    one, two, three = ({c["title"]: b.home_id("1", c["key"]) for c in b.plex_collections("1")}[n] for n in ("One", "Two", "Three"))
+    plex.unlisted = {"movie.inprogress"}
+    row = lambda i: {"id": i, "home": True, "shared": True}
+    save = lambda *ids: home_screen.save(b, "1", [row(i) for i in ids], [])
+    save(three, one, two, "movie.recentlyadded")
+    on = lambda: [h for h, v in plex.hubs.items() if v[1]]
+    assert on() == ["movie.inprogress", three, one, two, "movie.recentlyadded"]
+    # rows that an earlier version put above it come down again, even if their own order was right
+    for order in ([three, one, "movie.inprogress"], [two, three, one, "movie.inprogress"]):
+        plex.hubs = {h: plex.hubs[h] for h in order + [h for h in plex.hubs if h not in order]}
+        assert save(three, one, two, "movie.recentlyadded")["failed"] == []
+        assert on() == ["movie.inprogress", three, one, two, "movie.recentlyadded"]
+    # a collection that comes back to the first place
+    b.move_home_row("1", three, two)
+    assert home_screen.back_in_place(b, "1", "Three") is True
+    assert on() == ["movie.inprogress", three, one, two, "movie.recentlyadded"]
+    # a Plex that has no such row: on top is all there is
+    plex.hubs.pop("movie.inprogress")
+    assert save(one, two, three, "movie.recentlyadded")["failed"] == []
+    assert on() == [one, two, three, "movie.recentlyadded"]
+
+
+def test_continue_watching_in_the_list_but_not_on_top(plex):
+    b = PlexBackend(plex.url, "t")
+    plex.hubs = {k: plex.hubs[k] for k in ("movie.recentlyadded", "movie.genre", "movie.inprogress", "movie.topunwatched")}
+    row = lambda i: {"id": i, "home": True, "shared": True}
+    home_screen.save(b, "1", [row("movie.topunwatched"), row("movie.recentlyadded")], [])
+    now = list(plex.hubs)
+    assert now[0] == "movie.inprogress" and now.index("movie.topunwatched") < now.index("movie.recentlyadded")
+
+
 def test_builds_only_touch_home_when_something_changed(plex):
     b = PlexBackend(plex.url, "t")
     items = [Item(key="1", title="Movie 1")]

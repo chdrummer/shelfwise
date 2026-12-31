@@ -447,7 +447,7 @@ function viewSetup(params) {
       <p class="lead">Free API keys unlock trending and popular lists. You can skip this and add them later in Settings.</p>
       <div class="card stack">
         ${keyField("x-tmdb", "tmdb", 'TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a>', "", "Paste your TMDB key")}
-        ${keyField("x-trakt", "trakt", 'Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a> (any name, redirect urn:ietf:wg:oauth:2.0:oob)', "", "Paste your Trakt Client ID")}
+        ${keyField("x-trakt", "trakt", 'Trakt Client ID — <a href="https://developer.trakt.tv/apps" target="_blank" rel="noopener">create an app</a> (any name, redirect urn:ietf:wg:oauth:2.0:oob)', "", "Paste your Trakt Client ID")}
         ${keyField("x-mdb", "mdblist", 'MDBList API key — <a href="https://mdblist.com/preferences/" target="_blank" rel="noopener">get one free</a> under API Access', "", "Paste your MDBList key")}
         <p class="small muted">Public MDBList links work without a key. With one, you can pick from your own lists and search others.</p>
         <div class="row end"><button class="ghost" id="x-skip">Skip for now</button><button class="primary" id="x-save">Save and continue</button></div>
@@ -2977,9 +2977,9 @@ async function viewSettings(want) {
     <div class="card stack"><h3>List services</h3>
       ${keyField("s-tmdb", "tmdb", 'TMDB API key or read access token — <a href="https://www.themoviedb.org/settings/api" target="_blank" rel="noopener">get one free</a>', settings.tmdb_key, "Not set")}
       <label class="field" style="max-width:360px"><span class="small muted">Your country, for streaming services</span><select id="s-region"><option value="${esc(settings.watch_region || "US")}">${esc(settings.watch_region || "US")}</option></select></label>
-      ${keyField("s-trakt", "trakt", 'Trakt Client ID — <a href="https://trakt.tv/oauth/applications/new" target="_blank" rel="noopener">create an app</a> (any name; redirect URI <code>urn:ietf:wg:oauth:2.0:oob</code>)', settings.trakt_client_id, "Not set")}
+      ${keyField("s-trakt", "trakt", 'Trakt Client ID — <a href="https://developer.trakt.tv/apps" target="_blank" rel="noopener">create an app</a> (any name; redirect URI <code>urn:ietf:wg:oauth:2.0:oob</code>)', settings.trakt_client_id, "Not set")}
       <div class="trakt-auth" id="trakt-auth">
-        <label class="field"><span class="small muted" style="display:block;margin-bottom:4px">Trakt Client Secret (only needed to sign in, for your recommendations, watchlist and private lists)</span>
+        <label class="field"><span class="small muted" style="display:block;margin-bottom:4px">Trakt Client Secret (only if your Trakt app has one; new ones don't)</span>
           <input type="password" id="s-trakt-secret" value="${esc(settings.trakt_client_secret || "")}" placeholder="Not set" autocomplete="off"></label>
         <div class="row trakt-signin">${st.trakt_user
           ? `<span class="ok small">✓ Signed in to Trakt as <b>${esc(st.trakt_user)}</b></span><button type="button" class="ghost small danger" id="trakt-out">Sign out</button>`

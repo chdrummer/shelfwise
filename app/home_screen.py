@@ -17,7 +17,7 @@ from . import db, seasons
 log = logging.getLogger("shelfwise.home")
 
 KEY = "home_order"
-# Plex always shows Continue Watching first; it isn't ours to move.
+# Continue Watching belongs on top; it isn't ours to move. Plex usually leaves it out of the list.
 ALWAYS_THERE = ("inprogress", "continuewatching", "ondeck")
 _lock = threading.Lock()
 
@@ -126,10 +126,13 @@ def save(b, lib_key: str, rows: list, removed: list) -> dict:
                 _keep_in_rule(mine, vis, library, vis != ({k: bool(had[k]) for k in off} if had else off))
         moved = 0
         after = b.home_rows(lib_key)
-        ids = [r["id"] for r in after]
+        ids = [r["id"] for r in after if not _fixed(r)]
         order = [i for i in order if i in ids]
+        want = in_slots(ids, order)
         try:
-            for rid, prev in plan_moves(ids, in_slots(ids, order)):
+            if order:
+                ids, moved = _below_continue(b, lib_key, after, want[0])
+            for rid, prev in plan_moves(ids, want):
                 b.move_home_row(lib_key, rid, prev)
                 moved += 1
         except Exception as e:
@@ -142,6 +145,22 @@ def save(b, lib_key: str, rows: list, removed: list) -> dict:
         if changed or moved:
             log.info("Home screen of library %s: %d rows changed, %d moved", lib_key, changed, moved)
         return {"changed": changed, "moved": moved, "failed": failed, "why": why}
+
+
+def _below_continue(b, lib_key: str, rows: list, first: str) -> tuple[list, int]:
+    """Put `first` right below Continue Watching, and whatever was above that after it: (new order, moves).
+
+    Continue Watching is usually missing from Plex's list, so we can't see if a row is above it."""
+    ids = [r["id"] for r in rows]
+    own = [r["id"] for r in rows if _fixed(r)]
+    if own and ids[:len(own)] == own:  # it's in the list, and on top
+        return ids[len(own):], 0
+    b.move_home_row(lib_key, first, own[-1] if own else None)
+    now = [r["id"] for r in b.home_rows(lib_key) if not _fixed(r)]
+    above = now[:now.index(first)]
+    for rid in reversed(above):
+        b.move_home_row(lib_key, rid, first)
+    return [first, *above, *now[len(above) + 1:]], len(above) + (now != [i for i in ids if i not in own])
 
 
 def _keep_in_rule(row: dict, vis: dict, library: bool, touched: bool):

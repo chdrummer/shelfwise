@@ -64,6 +64,8 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 
 - **Run the tests:** `pip install -r requirements-dev.txt && pytest -q`. All tests must pass. CI runs them before building the image.
 - **Check the UI:** run `CONFIG_DIR=/tmp/sw DEMO=true python3 -m uvicorn app.main:app --port 8766`, then take Playwright screenshots on desktop (1440 wide) and phone (390 wide).
+- **Trakt** (researched 2026-12-31): sign-in lives on auth.trakt.tv, data on api.trakt.tv. New apps have no Client Secret. Its rules allow personal, self-hosted use with your own key, but don't mention collections made from its lists (Kometa removed Trakt over this), so don't build more on Trakt without asking the owner.
+- **Continue Watching** is missing from Plex's list of Home rows, so a row above it can't be seen. Moving a row "after" `movie.inprogress` / `tv.ondeck` puts it right below.
 - **External services can't be reached from Claude's workspace** (Plex, TMDB, Trakt, IMDb, Letterboxd, MediUX, MDBList, JustWatch). Test them with mocked responses, and tell the owner when something was only tested that way.
 - **Check JS syntax:** `node -e "new Function(require('fs').readFileSync('app/static/app.js','utf8'))"`
 
