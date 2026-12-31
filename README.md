@@ -39,6 +39,7 @@
 - **Seasonal collections.** Show a collection only part of the year (Halloween in October, Christmas in December, or any dates, even across New Year). In season it's built and pinned to Home; outside it's hidden from Home, removed until next year, or left alone. A Seasonal starter pack and Kometa's `schedule: range(...)` / `delete_not_scheduled` / `default: seasonal` carry over.
 - **Arrange.** Drag collections into the order you want (arrows on phones). Shelfwise sets the sort titles in Plex for you.
 - **Home screen.** Pick the rows on your Plex Home screen, drag them into order and see a preview before you save. Choose who sees each row. Collections on Home need a Plex Pass.
+- **Discord notifications.** Hear when something's wrong, and get a daily summary of what changed.
 - **Automatic franchises.** One collection for every TMDB franchise you own enough movies from, kept up to date by itself.
 - **Updates when something new arrives.** Radarr and Sonarr can tell Shelfwise about each import, and only the collections that title belongs in are rebuilt. A new episode of a show you already have only rebuilds ones like Recently Added.
 - **What changed.** After a build, see which titles were added to each collection and which were removed.

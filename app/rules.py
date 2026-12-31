@@ -349,6 +349,8 @@ def run_collection(cid: int, backend: Backend, send_missing: bool = True, since:
                             sent = arr.add_missing(lib.type if lib else "movie", res.missing,
                                                    rule["arr"])
                         result["message"] += f", {arr.summary(sent)}"
+                        from . import notify
+                        notify.sent_to_arr(sent["service"], sent["added"])
                     except arr.ArrError as e:
                         result["message"] += f" ({e})"
                 if result.get("status") == "ok" and not kept:  # a poster from half a list would be wrong

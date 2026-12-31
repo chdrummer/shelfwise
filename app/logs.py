@@ -27,6 +27,7 @@ PATTERNS = [
      r"\1" + HIDDEN),
     (re.compile(r"(Bearer\s+)[\w\-.]+", re.I), r"\1" + HIDDEN),
     (re.compile(r"(/api/webhook/)[\w\-]+"), r"\1" + HIDDEN),
+    (re.compile(r"(/api/(?:v\d+/)?webhooks/)\d+/[\w\-]+"), r"\1" + HIDDEN),  # Discord
 ]
 _SETTING_SECRETS = ("tmdb_key", "trakt_client_id", "trakt_client_secret", "mdblist_key", "webhook_token")
 

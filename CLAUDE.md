@@ -40,6 +40,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 | `app/networks.py` | TV networks: the major ones and their Plex names. Plex only offers networks as a filter, so `Backend.only_networks` applies them after everything else |
 | `app/changes.py` | What each build added and removed: tables `changes` (last 10 per collection) and `rounds` (builds that ran together). Pages: `showChanges`, `showAllChanges` in `app.js` |
 | `app/home_screen.py` | The Home screen page (`#/home-screen`, `viewHomeScreen`): rows on Plex's Home, their order and who sees them. Plex keeps one list per library and can't mix libraries. The order is remembered by name in the setting `home_order`, for collections that come back |
+| `app/notify.py` | Discord notifications (Settings › Notifications). `look()` runs after every scheduled look and sends all news as one message; what was already told is in the setting `discord_state`. The webhook link is a secret: masked in the API, blanked in logs, in backups only with keys |
 | `app/originals.py` | Collections in Plex that Shelfwise didn't make: a build stops ("held") unless the user allowed it, the original is saved in `/config/originals`, and `rules.put_back` restores it. Rule fields `built_as` and `take_over`; the page side is `askTakeOver` in `app.js`, called before every build someone starts |
 | `app/updates.py` | "Up to date" check against GitHub: the latest release, or the newest `main` build for `dev-` versions (`GET /api/update`) |
 | `app/whatsnew.py` | "What's new" window, read from `CHANGELOG.md` |

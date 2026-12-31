@@ -2658,6 +2658,7 @@ function renderImport(res) {
 // ---------------------------------------------------------------------------
 const NEWS_ICONS = {
   stack: '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 12.5 9 5 9-5"/>',
+  bell: '<path d="M6 10a6 6 0 0 1 12 0c0 5 2 6 2 7H4c0-1 2-2 2-7z"/><path d="M10 20.5h4"/>',
   home: '<path d="M4 11 12 4l8 7"/><path d="M6 9.5V20h12V9.5"/>',
   refresh: '<path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 4v5h-5"/>',
   franchise: '<rect x="2" y="7" width="6" height="13" rx="1.2"/><rect x="9" y="4" width="6" height="16" rx="1.2"/><rect x="16" y="9" width="6" height="11" rx="1.2"/>',
@@ -2827,7 +2828,7 @@ async function traktSignIn() {
 
 const SETTINGS_SECTIONS = [
   ["plex", "Plex & libraries"], ["posters", "Posters"], ["schedule", "Schedule"], ["lists", "List services"],
-  ["arr", "Radarr & Sonarr"], ["backup", "Backup & import"], ["activity", "Activity & logs"],
+  ["arr", "Radarr & Sonarr"], ["notify", "Notifications"], ["backup", "Backup & import"], ["activity", "Activity & logs"],
 ];
 
 function wireSchedule(sch) {
@@ -2877,6 +2878,47 @@ function wireDefaultPoster(settings) {
     S.openPosters = true;
     location.hash = "#/";
   };
+}
+
+const NOTIFY = [
+  ["problems", "Something's wrong", "A collection keeps failing, or Plex can't be reached. Sent once, and once more when it works again."],
+  ["summary", "Daily summary", "What changed in your collections, after the daily builds. Nothing is sent when nothing changed."],
+  ["seasons", "Seasonal collections", "When one like Christmas comes back or goes away."],
+  ["arr", "Sent to Radarr or Sonarr", "Missing titles that a build sent for download."],
+  ["update", "New Shelfwise version", "When there's an update to install."],
+];
+async function notifySettings(box) {
+  let n;
+  try { n = await api("GET", "/api/notifications"); } catch (e) { box.innerHTML = `<h3>Discord</h3><p class="small danger">${esc(e.message)}</p>`; return; }
+  if (!box.isConnected) return;
+  const draw = () => {
+    box.innerHTML = `<h3>Discord</h3>
+      <p class="small muted" style="margin:0 0 14px">Get a message in your own Discord channel about what happened while you weren't looking.</p>
+      <div class="field"><label class="small muted" for="nt-url" style="display:block;margin-bottom:4px">Webhook link</label>
+        <div class="key-row"><input type="password" id="nt-url" value="${esc(n.url)}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"><button type="button" id="nt-test">Test</button></div>
+        <div class="test-result small ${n.error ? "bad" : ""}" id="nt-result" aria-live="polite">${n.error ? `✗ ${esc(n.error)}` : ""}</div></div>
+      <details class="nt-how" ${n.url ? "" : "open"}><summary class="small muted">Where do I find this link?</summary>
+        <ol class="small muted"><li>In Discord, open the settings of the channel you want to use (the gear next to its name).</li><li>Go to <b>Integrations</b>, then <b>Webhooks</b>, and click <b>New Webhook</b>.</li><li>Click the new webhook, then <b>Copy Webhook URL</b>, and paste it above.</li></ol>
+        <p class="small muted">Keep the link to yourself: anyone who has it can post in that channel.</p></details>
+      <div class="nt-list">${NOTIFY.map(([k, name, about]) => `<label class="set-row"><input type="checkbox" data-on="${k}" ${n.on[k] ? "checked" : ""}><div><b>${name}</b><small>${about}</small></div></label>`).join("")}</div>
+      <div class="row end" style="margin-top:14px">${n.url ? '<button type="button" class="quiet-btn danger" id="nt-off">Turn off</button>' : ""}<button type="button" class="primary" id="nt-save">Save</button></div>`;
+    const url = $("#nt-url", box), out = $("#nt-result", box);
+    const say = (ok, text) => { out.className = `test-result small ${ok ? "ok" : "bad"}`; out.textContent = `${ok ? "✓" : "✗"} ${text}`; };
+    url.oninput = () => { out.textContent = ""; };
+    $("#nt-test", box).onclick = async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true; out.className = "test-result small muted"; out.innerHTML = '<span class="spinner small-spin"></span> Sending…';
+      try { const r = await api("POST", "/api/notifications/test", { url: url.value }); say(r.ok, r.message); } catch (err) { say(false, err.message); }
+      b.disabled = false;
+    };
+    const save = async (body, done) => {
+      try { n = await api("POST", "/api/notifications", body); draw(); toast(done); } catch (err) { say(false, err.message); }
+    };
+    $("#nt-save", box).onclick = () => save({ url: url.value, on: Object.fromEntries($$("[data-on]", box).map((c) => [c.dataset.on, c.checked])) },
+      url.value.trim() ? "Saved" : "Saved. Add a webhook link to get messages.");
+    if ($("#nt-off", box)) $("#nt-off", box).onclick = () => save({ url: "" }, "Notifications are off");
+  };
+  draw();
 }
 
 /* Under the Settings menu: whether this is the newest version on GitHub. Click it to look again. */
@@ -2956,6 +2998,8 @@ async function viewSettings(want) {
     <div class="card stack" id="hook-card"><h3>Update when something new arrives</h3>
       <div id="hook-ui"><span class="spinner small-spin"></span></div>
     </div>
+</section><section class="settings-sec" data-sec="notify">
+    <div class="card" id="notify-ui"><span class="spinner small-spin"></span></div>
 </section><section class="settings-sec" data-sec="activity">
     <div class="card"><h3>Recent builds</h3>
       ${runs.length ? `<table class="runs">${runs.map((r) => `<tr><td class="muted" style="white-space:nowrap">${ago(r.started)}</td><td>${esc(r.name)}</td>
@@ -2991,6 +3035,7 @@ async function viewSettings(want) {
   showSec(sec);
   arrSettings();
   hookSettings($("#hook-ui"));
+  notifySettings($("#notify-ui"));
   if (st.connected) libraryPicker($("#lib-picker"));
   $("#s-save").onclick = async () => {
     await api("POST", "/api/settings", { tmdb_key: $("#s-tmdb").value, trakt_client_id: $("#s-trakt").value,

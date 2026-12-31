@@ -21,7 +21,7 @@ from .sources import external
 from .sources import imdb as imdb_source
 
 from . import schedule as schedule_mod
-from . import batch, changes, config, db, home_screen, kometa_import, originals, plex_auth, poster_service, posters, rules, seasons, starter_packs
+from . import batch, changes, config, db, home_screen, kometa_import, notify, originals, plex_auth, poster_service, posters, rules, seasons, starter_packs
 from .backend import Backend
 from .demo_backend import DemoBackend
 from .media import FILTER_KEYS, SORTS
@@ -380,6 +380,31 @@ def test_settings(body: dict = Body(...)):
     try:
         return {"ok": True, "message": external.test_service(service, key)}
     except external.SourceError as e:
+        return {"ok": False, "message": str(e)}
+
+
+@app.get("/api/notifications")
+def get_notifications():
+    return notify.describe()
+
+
+@app.post("/api/notifications")
+def save_notifications(body: dict = Body(...)):
+    """{"url": a Discord webhook link ("" turns it off), "on": {"problems": true, …}}"""
+    url = body.get("url")
+    try:
+        notify.save(None if url is None or "…" in str(url) else str(url), body.get("on"))
+    except notify.NotifyError as e:
+        raise HTTPException(400, str(e))
+    return notify.describe()
+
+
+@app.post("/api/notifications/test")
+def test_notifications(body: dict = Body(default={})):
+    url = str(body.get("url") or "")
+    try:
+        return {"ok": True, "message": notify.test("" if "…" in url else url)}
+    except notify.NotifyError as e:
         return {"ok": False, "message": str(e)}
 
 
@@ -1417,8 +1442,20 @@ def plex_answers(b: Backend) -> bool:
 
 def scheduled_tick():
     b = backend(required=False, wait=True)
-    if b is None:
-        return
+    answers = False
+    try:
+        if b is not None:
+            answers = _scheduled_work(b)
+    finally:
+        if b is not None or db.get_setting("connection"):  # not before Plex is set up
+            try:
+                notify.look(answers)
+            except Exception:
+                log.exception("Notifications failed")
+
+
+def _scheduled_work(b: Backend) -> bool:
+    """Everything that's due now. Returns whether Plex answers."""
     def done(cid, res):
         if res.get("status") != "skipped":
             log.info("Scheduled build of #%s: %s", cid, res.get("message"))
@@ -1444,8 +1481,11 @@ def scheduled_tick():
         try:
             res = backup.save_to_folder(b, auto=True)
             log.info("Automatic backup saved: %s", res["name"])
+            notify.backup_done()
         except Exception as e:
             log.warning("Automatic backup failed: %s", e)
+            notify.backup_done(str(e))
+    return not away
 
 
 def startup():

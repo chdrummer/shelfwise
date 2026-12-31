@@ -11,7 +11,7 @@ import time
 from datetime import datetime, timezone
 from typing import Optional
 
-from . import arr_memory, config, db, franchises, home_screen, originals, poster_service, rules, schedule
+from . import arr_memory, config, db, franchises, home_screen, notify, originals, poster_service, rules, schedule
 from .backend import Backend
 
 KIND = "shelfwise-backup"
@@ -72,6 +72,8 @@ def export(backend: Optional[Backend], include_secrets: bool = False) -> dict:
         {"library": key, "library_name": libs.get(key, {}).get("name"), "library_type": libs.get(key, {}).get("type"),
          "settings": {k: v for k, v in s.items() if k in franchises.DEFAULTS}}
         for key, s in (db.get_setting("franchises") or {}).items()]
+    told = notify.settings()
+    settings[notify.KEY] = {"on": told["on"], **({"url": told["url"]} if include_secrets and told["url"] else {})}
     if include_secrets:
         if db.get_setting("webhook_token"):
             settings["webhook_token"] = db.get_setting("webhook_token")
@@ -246,6 +248,12 @@ def restore(data: dict, backend: Optional[Backend], mode: str = "merge", with_se
         if isinstance(st.get("auto_backup"), dict):
             set_auto(st["auto_backup"])
             applied.append("automatic backups")
+        if isinstance(st.get(notify.KEY), dict):
+            try:
+                notify.save(st[notify.KEY].get("url") or None, st[notify.KEY].get("on") or {})
+                applied.append("notifications")
+            except notify.NotifyError:
+                pass
         # The webhook address, so Radarr and Sonarr keep working. One already in use here stays.
         if isinstance(st.get("webhook_token"), str) and len(st["webhook_token"]) >= 16 and not db.get_setting("webhook_log"):
             db.set_setting("webhook_token", st["webhook_token"])
