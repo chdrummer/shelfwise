@@ -31,7 +31,7 @@
 <summary><b>More about each feature</b></summary>
 
 - **Sign in with Plex.** Shelfwise finds your server and libraries on its own.
-- **Starter packs.** Decades, genres, studios, TV networks, anime, content ratings, "Recently Added", "Unwatched Gems", trending lists and more, built from what's actually in your library. Tick the ones you want and you're done.
+- **Starter packs.** Decades, genres, studios, TV networks, anime, universes (Marvel, Star Wars…), content ratings, "Recently Added", "Unwatched Gems", trending lists and more, built from what's actually in your library. Tick the ones you want and you're done.
 - **Preview before anything changes.** Every collection shows its posters, what's new (+) and what will be removed (−), plus titles on a list that you don't own yet.
 - **Posters.** Make collection posters in one click: a mosaic of the collection's own posters, a spotlight with a blurred backdrop, a clean title card, official TMDB franchise artwork, or your own image. Pick a color (or let it match the posters) and a lettering style, see it live, and apply it to one collection or a whole library. Posters update by themselves when a collection's contents change.
 - **MediUX & TPDb artwork.** Pick a MediUX set for a franchise collection, or paste a poster link from ThePosterDB, MediUX or anywhere else.
@@ -119,7 +119,7 @@ services:
 | Your library | nothing | genre, decade, year range, studio, network (TV), actor, director, content rating, watched/unwatched, recently added, minimum rating |
 | TMDB | free API key | trending, popular, top rated, now playing, any list, any collection (franchise), keyword |
 | Trakt | free Client ID from [developer.trakt.tv/apps](https://developer.trakt.tv/apps) (needs a linked GitHub account) | trending, popular, most watched / recommended / collected by period, box office, any public list; signed in: recommended for you, your watchlist, your collection, your private lists |
-| MDBList | nothing (free key optional) | any public list link; with a key, pick from your own lists or search MDBList |
+| MDBList | nothing (free key optional) | any public list link; with a key, pick from your own lists, search MDBList or use its [franchise lists](https://mdblist.com/franchises/) |
 | Streaming services | TMDB key | what's on Netflix, Disney+, Max, Prime Video and more in your country, mixed with genres, years and ratings (streaming data by [JustWatch](https://www.justwatch.com), through TMDB) |
 | IMDb | nothing | award winners and nominees (Oscars, Golden Globes, BAFTA, Cannes, Emmys…), Top 250 and other charts, any public list |
 | Letterboxd | nothing | any public list or watchlist (each film is looked up once, then remembered) |
@@ -155,7 +155,7 @@ Shelfwise is happy to run alongside Kometa. If you keep using Kometa for overlay
 | `mdblist_list` | MDBList source |
 | `filters`, `sync_mode`, `summary`, `sort_title`, `collection_order`, `visible_library/home/shared` | collection options |
 | `templates` with `<<variables>>` | expanded |
-| `config.yml` `- default: genre / decade / studio / network / content_rating_* / basic / tmdb / trakt` | matching starter pack |
+| `config.yml` `- default: genre / decade / studio / network / content_rating_* / basic / tmdb / trakt / universe` | matching starter pack |
 | `radarr_add_missing`, `sonarr_add_missing` | "Send missing titles" turned on (10 per build) |
 | `imdb_search` | award searches (`event`, `event.winning`) run on IMDb; others are rebuilt as a TMDB search (genres, keywords, years, rating, votes, language, studio) |
 | `imdb_list`, `imdb_chart`, `imdb_award` | IMDb source |

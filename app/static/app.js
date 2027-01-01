@@ -1725,7 +1725,7 @@ function mdbSource(body, s, rule, onPick) {
   s._mode = s._mode || (s.url ? "chosen" : hasKey ? "mine" : "link");
   const tab = (k, label) => `<button type="button" class="pill ${s._mode === k ? "on" : ""}" data-mode="${k}">${label}</button>`;
   body.innerHTML = `
-    ${s.name && s.url ? chosenList(s.name, s.url.replace("https://mdblist.com/lists/", ""), s._mode !== "chosen") : ""}
+    ${s.name && s.url ? chosenList(s.name, s.url.replace(/^https:\/\/mdblist\.com\/(lists\/)?/, ""), s._mode !== "chosen") : ""}
     <div class="${s.name && s.url && s._mode === "chosen" ? "hidden" : ""}">
       ${hasKey ? `<div class="row" style="gap:6px;margin-bottom:10px">${tab("mine", "My lists")}${tab("search", "Search")}${tab("link", "Paste a link")}</div>` : ""}
       <div data-pane></div>
@@ -1761,8 +1761,8 @@ function mdbSource(body, s, rule, onPick) {
       ${hasKey ? "" : '<p class="small muted" style="margin:6px 0 0">Add an MDBList key in <a href="#/settings/lists">Settings</a> to pick from your own lists or search.</p>'}`;
     $("[data-link]", pane).addEventListener("change", (e) => {
       s.url = e.target.value.trim(); delete s.list_id;
-      const m = /mdblist\.com\/lists\/[^/]+\/([^/?#]+)/.exec(s.url);
-      s.name = m ? m[1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "";
+      const m = /mdblist\.com\/(?:franchises|lists\/official\/(?:movies|shows)|lists\/[^/]+)\/([^/?#]+)/.exec(s.url);
+      s.name = m?.[1] === "external" ? "MDBList list" : m ? m[1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "";
       s._mode = "chosen"; TICKED.delete(s); onPick();
     });
   }

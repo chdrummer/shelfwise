@@ -187,6 +187,16 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
     if streaming:
         out.append(streaming)
     out.append(_anime_pack(lib, opts, noun, has_tmdb))
+    out.append({
+        "id": "universes", "title": "Universes",
+        "description": "Everything from one story world in one collection, like the Marvel Cinematic Universe, "
+                       "in release order. Lists by MDBList.",
+        "needs": None if backend.demo or settings.get("mdblist_key") else
+                 "Add a free MDBList API key in Settings to use this pack.",
+        "rules": [_rule(lib, name, [{"type": "mdblist", "url": f"https://mdblist.com/franchises/{slug}", "name": name}],
+                        sort="release_asc")
+                  for name, slug, kinds in UNIVERSES if lib.type in kinds],
+    })
 
     from .seasons import PRESETS
     out.append({
@@ -254,10 +264,40 @@ KOMETA_DEFAULTS = {
     "genre": "genres", "decade": "decades", "studio": "studios", "network": "networks",
     "content_rating_us": "content_ratings", "content_rating_uk": "content_ratings",
     "content_rating_mal": "content_ratings", "basic": "essentials", "tmdb": "tmdb", "trakt": "trakt",
-    "seasonal": "seasonal", "imdb": "awards", "oscars": "awards", "golden": "awards", "bafta": "awards",
+    "seasonal": "seasonal", "universe": "universes", "imdb": "awards", "oscars": "awards", "golden": "awards", "bafta": "awards",
     "cannes": "awards", "sundance": "awards", "emmy": "awards", "year": "years",
     "decades_top": "decades_top", "genre_top": "genres_top", "genre_popular": "genres_popular",
 }
+
+
+# MDBList's own franchise lists (mdblist.com/franchises, checked 2026-12-31): name, page, and for which
+# libraries. Shows are only listed where the list surely has some: an empty list counts as a failed build.
+# Single film series are left to the Franchises page.
+_BOTH, _MOVIES, _SHOWS = ("movie", "show"), ("movie",), ("show",)
+UNIVERSES = [
+    ("Marvel Cinematic Universe", "marvel-cinematic-universe", _BOTH),
+    ("Star Wars Universe", "star-wars-universe", _BOTH),
+    ("X-Men Universe", "x-men-universe", _MOVIES),
+    ("DC Extended Universe", "dc-extended-universe", _MOVIES),
+    ("Middle-earth", "middle-earth", _MOVIES),
+    ("Wizarding World", "wizarding-world", _MOVIES),
+    ("Star Trek", "star-trek-all-films", _MOVIES),
+    ("The Conjuring Universe", "the-conjuring-universe", _MOVIES),
+    ("MonsterVerse", "monsterverse", _MOVIES),
+    ("Alien Universe", "alien-universe", _MOVIES),
+    ("Fast & Furious", "the-fast-and-the-furious", _MOVIES),
+    ("Rocky & Creed", "rocky-and-creed", _MOVIES),
+    ("Batman", "batman-all-films", _MOVIES),
+    ("Superman", "superman-all-films", _MOVIES),
+    ("Spider-Man", "spider-man-all-films", _MOVIES),
+    ("Sony's Spider-Man Universe", "sonys-spider-man-universe", _MOVIES),
+    ("Planet of the Apes", "planet-of-the-apes-all-films", _MOVIES),
+    ("Godzilla", "godzilla-all-films", _MOVIES),
+    ("The Mummy", "the-mummy-all-films", _MOVIES),
+    ("Breaking Bad Universe", "breaking-bad-universe", _SHOWS),
+    ("Game of Thrones Universe", "game-of-thrones-universe", _SHOWS),
+    ("The Walking Dead Universe", "the-walking-dead-universe", _SHOWS),
+]
 
 
 # The big services: the names TMDB may use, the current one first. Services get renamed (Max is HBO Max

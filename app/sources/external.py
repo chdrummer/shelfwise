@@ -284,6 +284,10 @@ def _discover(get, s: dict, m: str, limit: int) -> list[dict]:
 
 MDB_API = "https://api.mdblist.com"
 MDB_URL = re.compile(r"https?://(?:www\.)?mdblist\.com/lists/([^/?#]+)/([^/?#]+)")
+# MDBList's own lists of a franchise, lists it copies from other sites, and its official charts
+MDB_FRANCHISE = re.compile(r"https?://(?:www\.)?mdblist\.com/(?:franchises|lists/system)/([^/?#]+)", re.I)
+MDB_EXTERNAL = re.compile(r"https?://(?:www\.)?mdblist\.com/lists/[^/?#]+/external/(\d+)", re.I)
+MDB_OFFICIAL = re.compile(r"https?://(?:www\.)?mdblist\.com/lists/official/(movies|shows)/([^/?#]+)", re.I)
 
 
 MDB_PAGE = 1000      # MDBList returns at most 1,000 items per request
@@ -365,19 +369,39 @@ def _mdb_rows(data, media: str) -> list[dict]:
     return out
 
 
+def _mdb_list_path(url: str, key: str) -> Optional[str]:
+    """Where the API keeps the titles of a list that doesn't go by user and name. None: an ordinary list."""
+    m = MDB_FRANCHISE.match(url)
+    if m:  # asking by name gives an empty list, so look up its number first
+        found = _mdb_get(f"/lists/system/{m.group(1).lower()}", key)
+        found = found[0] if isinstance(found, list) and found else found
+        if not isinstance(found, dict) or not str(found.get("id") or "").isdigit():
+            raise SourceError("MDBList couldn't find that franchise.")
+        return f"/lists/{found['id']}/items"
+    m = MDB_EXTERNAL.match(url)
+    if m:
+        return f"/external/lists/{m.group(1)}/items"
+    m = MDB_OFFICIAL.match(url)
+    return f"/lists/official/{m.group(2)}/items" if m else None
+
+
 def mdblist(source: dict, media: str, key: str = "") -> list[dict]:
     url = str(source.get("url") or "").strip().rstrip("/")
-    m = MDB_URL.match(url)
+    m = MDB_OFFICIAL.match(url) or MDB_URL.match(url) or MDB_FRANCHISE.match(url)
+    if not key and (MDB_FRANCHISE.match(url) or MDB_EXTERNAL.match(url)):
+        raise SourceError("This MDBList list needs an API key. Add one in Settings (it's free).")
     list_id = str(source.get("list_id") or "").strip()
     if not m and not list_id:
         raise SourceError("Paste an MDBList list link like https://mdblist.com/lists/user/list-name")
     limit = source.get("limit")
     want = min(int(limit), MDB_CEILING) if limit else MDB_CEILING
     if key:
-        path = f"/lists/{m.group(1)}/{m.group(2)}/items" if m else f"/lists/{int(list_id)}/items"
+        path = (url and _mdb_list_path(url, key)) or (
+            f"/lists/{m.group(1)}/{m.group(2)}/items" if m else f"/lists/{int(list_id)}/items")
+        extra = {"mediatype": "show" if media == "show" else "movie"} if MDB_OFFICIAL.match(url) else {}
 
         def fetch(offset, cursor):
-            params = {"apikey": key, "unified": "true", "limit": MDB_PAGE, "offset": offset}
+            params = {"apikey": key, "unified": "true", "limit": MDB_PAGE, "offset": offset, **extra}
             r = httpx.get(f"{MDB_API}{path}", params=params, headers=UA, timeout=TIMEOUT)
             _mdb_check(r)
             return r.json(), r.headers

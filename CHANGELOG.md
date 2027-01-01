@@ -2,6 +2,13 @@
 
 Shelfwise uses version numbers like `0.2.1`: the middle number goes up for the biggest updates, the last one for smaller updates and fixes. While it's in early development the first number stays `0`.
 
+## 0.6.2 (unreleased)
+
+- **Universes.** A new starter pack with the Marvel Cinematic Universe, Star Wars, X-Men, DC, Middle-earth, the Wizarding World, Star Trek and more, each in release order. TV libraries get Marvel, Star Wars, Game of Thrones, Breaking Bad and The Walking Dead. The lists come from MDBList, so it needs a free MDBList key.
+  <!-- app: link=#/packs label="See starter packs" icon=stack title="Universes" text="Marvel, Star Wars, DC, Middle-earth, the Wizarding World and more, each in one collection in release order." -->
+- **More MDBList links work.** You can now paste MDBList's own franchise pages, its official charts and lists it copies from other sites.
+- Fixed: long IMDb lists were cut off after 1,000 titles. Now up to 2,000 are read.
+
 ## 0.6.1 (2026-12-31)
 
 - **Home screen.** A new page to choose which rows show on your Plex Home screen and drag them into order, with a preview that changes as you go. Add your collections by their posters, move or hide Plex's own rows, and choose who sees each one: everyone, only you or only friends. Collections that come back, like Christmas every year, return to the spot you gave them. Open it from the ⋯ menu on the Collections page. Showing collections on Home needs a Plex Pass.

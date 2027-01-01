@@ -378,7 +378,7 @@ def fetch(source: dict, media: str) -> list[dict]:
         rows = hit[1]
     else:
         if mode == "list":
-            rows = imdb_list(source.get("url"), source.get("limit") or 1000)
+            rows = imdb_list(source.get("url"), source.get("limit") or MAX_ITEMS)
         elif mode == "chart":
             rows = chart(source.get("chart"), source.get("limit"))
         else:
