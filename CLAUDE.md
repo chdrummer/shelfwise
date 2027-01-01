@@ -78,13 +78,14 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
   1. Date the version in `CHANGELOG.md`.
   2. Add a `<Changes>` entry to `unraid/shelfwise.xml`.
   3. Update the versions table in `README.md`.
-  4. Point the `<Screenshot>` lines in `unraid/shelfwise.xml` at the newest `docs/*-vN.png` files if the UI changed (now `-v4`; `-v3` can go at the release after 0.6.0). Keep the previous set for one more release, because Community Apps keeps using the old links until it refreshes.
+  4. Point the `<Screenshot>` lines in `unraid/shelfwise.xml` at the newest `docs/*-vN.png` files if the UI changed (now `-v4`). Keep the previous set for one more release, because Community Apps keeps using the old links until it refreshes.
   5. Update the locked versions in `requirements.txt` (the command is at its top; edit ranges in `requirements.in`) and run the tests with them. They don't update by themselves, so security fixes only arrive this way.
   6. Give the owner the release text.
 
   The owner then publishes at github.com/chdrummer/shelfwise/releases/new: tag `vX.Y.Z` ("Create new tag on publish"), title "Shelfwise X.Y.Z". Afterwards, Claude checks the tag build with `gh`.
-- **Every change** gets a line under the newest "(unreleased)" heading in `CHANGELOG.md`. A hidden `<!-- app: link=… label=… icon=… text=… -->` note makes it a card in the What's new window. Icons are listed in `NEWS_ICONS` in `app.js`.
-- **Released so far:** 0.1.0, 0.2.0, 0.3.0, 0.3.1 (2026-12-26), 0.4.0 (2026-12-26), 0.4.1 (2026-12-27), 0.5.0 (2026-12-27), 0.6.0 (2026-12-29).
+- **Every change** gets a line under the newest "(unreleased)" heading in `CHANGELOG.md`. A hidden `<!-- app: link=… label=… icon=… text=… -->` note makes it a card in the What's new window. Icons are listed in `NEWS_ICONS` in `app.js` and `ICONS` in `app/whatsnew.py`.
+- **Released so far:** 0.1.0, 0.2.0, 0.3.0, 0.3.1 (2026-12-26), 0.4.0 (2026-12-26), 0.4.1 (2026-12-27), 0.5.0 (2026-12-27), 0.6.0 (2026-12-29), 0.6.1 (2026-12-31).
+- **Version numbers:** the owner decides. He chose 0.6.1 for an update with new features, so suggest small steps.
 
 ## Owner's decisions
 

@@ -117,3 +117,4 @@ def test_every_icon_exists():
     js = (root / "app/static/app.js").read_text().split("const NEWS_ICONS = {")[1].split("\n};")[0]
     known = set(re.findall(r"^  (\w+):", js, re.M))
     assert set(re.findall(r"<!-- app:.*?icon=(\w+)", (root / "CHANGELOG.md").read_text())) <= known
+    assert known == whatsnew.ICONS

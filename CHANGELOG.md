@@ -1,25 +1,26 @@
 # Changelog
 
-Shelfwise uses version numbers like `0.2.1`: the middle number goes up for new features, the last one for fixes. While it's in early development the first number stays `0`.
+Shelfwise uses version numbers like `0.2.1`: the middle number goes up for the biggest updates, the last one for smaller updates and fixes. While it's in early development the first number stays `0`.
 
-## 0.7.0 (unreleased)
+## 0.6.1 (2026-12-31)
 
 - **Home screen.** A new page to choose which rows show on your Plex Home screen and drag them into order, with a preview that changes as you go. Add your collections by their posters, move or hide Plex's own rows, and choose who sees each one: everyone, only you or only friends. Collections that come back, like Christmas every year, return to the spot you gave them. Open it from the ⋯ menu on the Collections page. Showing collections on Home needs a Plex Pass.
   <!-- app: link=#/home-screen label="Open Home screen" icon=home title="Arrange your Plex Home screen" text="Pick the rows on your Plex Home screen, drag them into order and see how it will look before you save." -->
+- **Trakt sign-in keeps working after February 1, 2027.** Trakt is moving sign-ins to a new address, and Shelfwise now uses it. Newer Trakt apps don't get a Client Secret any more, so you can sign in with only a Client ID. If Shelfwise says your Trakt sign-in ran out, sign in once more in Settings › List services. Trakt also wants a GitHub account linked to every app from January 1: do that at [developer.trakt.tv/apps](https://developer.trakt.tv/apps).
+  <!-- app: link=#/settings/lists label="Open List services" icon=list title="Using Trakt? Link your GitHub" text="From January 1, Trakt needs a GitHub account linked to your Trakt app. Do it at developer.trakt.tv/apps, or Trakt sign-ins stop working." -->
 - **Discord notifications.** Get a message when a collection keeps failing or Plex can't be reached, a daily summary of what changed, and a note when seasonal collections come and go. You can also turn on messages for titles sent to Radarr or Sonarr and for new Shelfwise versions. Set it up in Settings › Notifications.
   <!-- app: link=#/settings/notify label="Set it up" icon=bell title="Discord notifications" text="Hear about problems, a daily summary of what changed, and seasonal collections in your own Discord channel." -->
+- **Fixed: studio collections missed a lot of films.** Plex keeps only one studio per movie, so Shrek could be filed under Pacific Data Images and Snow White under Walt Disney Productions. Studio collections now look for every name a studio goes by, and with a TMDB key also for every film TMDB credits to it. Ones you made from the starter pack are fixed by themselves the next time they're built.
+  <!-- app: link=#/ label="Go to Collections" icon=stack title="Studio collections are complete" text="Disney, DreamWorks, Warner Bros. and others now find films that Plex files under another studio. Yours update on their next build." -->
 - **Pick several lists at once.** When you add MDBList or Trakt lists to a collection, tick as many as you like and add them together. Your ticks stay while you search for more, and lists that are already in the collection are marked.
   <!-- app: icon=list title="Pick several lists at once" text="Tick as many MDBList or Trakt lists as you like and add them to a collection in one go." -->
 - **Other websites can't send commands to Shelfwise.** Before, a bad website open in your browser could have changed things in Shelfwise without you noticing, like disconnecting Plex. Changes are now only accepted from Shelfwise's own pages. Scripts, Radarr and Sonarr keep working as before.
 - **Quicker when Plex is off.** Pages no longer hang while your Plex server is switched off or can't be reached. If Shelfwise starts before Plex does, it says so and opens by itself once Plex answers, instead of asking you to sign in again.
 - **Fixed: Save and build with Plex off.** The collection was saved, but you only saw an error. Now it says it's saved but not built yet, and tries again by itself later.
 - **Fixed: two collections with the same name.** Renaming a collection to a name you already use in that library is no longer possible, because both would change the same collection in Plex.
-- **Fixed: studio collections missed a lot of films.** Plex keeps only one studio per movie, so Shrek could be filed under Pacific Data Images and Snow White under Walt Disney Productions. Studio collections now look for every name a studio goes by, and with a TMDB key also for every film TMDB credits to it. Ones you made from the starter pack are fixed by themselves the next time they're built.
-  <!-- app: link=#/ label="Go to Collections" icon=stack title="Studio collections are complete" text="Disney, DreamWorks, Warner Bros. and others now find films that Plex files under another studio. Yours update on their next build." -->
-- **Trakt sign-in keeps working after February 1, 2027.** Trakt is moving sign-ins to a new address, and Shelfwise now uses it. Newer Trakt apps don't get a Client Secret any more, so you can sign in with only a Client ID. If Shelfwise says your Trakt sign-in ran out, sign in once more in Settings › List services. Trakt also wants a GitHub account linked to every app from January 1: do that at [developer.trakt.tv/apps](https://developer.trakt.tv/apps).
-  <!-- app: link=#/settings/lists label="Open List services" icon=list title="Using Trakt? Link your GitHub" text="From January 1, Trakt needs a GitHub account linked to your Trakt app. Do it at developer.trakt.tv/apps, or Trakt sign-ins stop working." -->
 - Every build of Shelfwise now uses the same tested versions of the software it's made with, so an update to one of those can't break it by surprise.
 - The log now says how long each new collection took to fill and to put in order.
+- Fixed: some news in this window had the wrong icon.
 
 ## 0.6.0 (2026-12-29)
 

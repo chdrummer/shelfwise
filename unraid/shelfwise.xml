@@ -13,6 +13,14 @@
   <WebUI>http://[IP]:[PORT:8765]/</WebUI>
   <TemplateURL>https://raw.githubusercontent.com/chdrummer/shelfwise/main/unraid/shelfwise.xml</TemplateURL>
   <Changes>
+### 0.6.1 (2026-12-31)
+- Home screen page: choose, order and preview the rows on your Plex Home screen
+- Discord notifications for problems, daily changes and seasonal collections
+- Pick several MDBList or Trakt lists at once
+- Fixed: studio collections (Disney, DreamWorks, Warner Bros. and others) missed a lot of films. They fill in on their next build
+- Using Trakt? From January 1, link your GitHub account at developer.trakt.tv/apps or Trakt sign-ins stop working
+- Trakt sign-in is ready for Trakt's move on February 1
+- Pages stay quick when Plex is off, and other websites can't send commands to Shelfwise
 ### 0.6.0 (2026-12-29)
 - See what each build added to and removed from your collections
 - New starter packs: TV networks (HBO, NBC, BBC…) and anime, for movies and shows

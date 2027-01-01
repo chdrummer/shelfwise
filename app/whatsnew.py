@@ -24,7 +24,7 @@ BULLET = re.compile(r"^[-*]\s+(.*)$")
 TITLED = re.compile(r"^\*\*(.+?)\*\*\s*(.*)$")
 APP_NOTE = re.compile(r"<!--\s*app:(.*?)-->")
 ATTR = re.compile(r'(\w+)=(?:"([^"]*)"|(\S+))')
-ICONS = {"refresh", "franchise", "poster", "search", "backup", "trakt", "list", "spark"}
+ICONS = {"refresh", "franchise", "poster", "search", "backup", "trakt", "list", "spark", "home", "bell", "stack"}  # as NEWS_ICONS in app.js
 
 
 def _ver(v: str) -> tuple:
