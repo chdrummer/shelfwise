@@ -276,3 +276,10 @@ def test_stops_when_the_webhook_was_deleted(client, discord, caplog):
     client.post("/api/notifications", json={"url": URL.replace("ghi", "other")})
     notify.look()
     assert discord.titles() == ["Couldn't build 1 collection"] and client.get("/api/notifications").json()["error"] is None
+
+
+def test_red_is_only_for_failures():
+    import inspect
+    red = [line for line in inspect.getsource(notify).splitlines() if "RED" in line and "_embed(" in line]
+    assert len(red) == 2 and "keeps trying" in red[0] and "Can't reach Plex" in red[1]
+    assert not hasattr(notify, "CORAL")

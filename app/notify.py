@@ -23,7 +23,7 @@ KINDS = {  # what someone can turn on -> on by default
     "problems": True, "summary": True, "seasons": True, "arr": False, "update": False}
 _URL = re.compile(r"^https://(?:\w+\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/[\w-]+(?:\?thread_id=\d+)?$")
 ICON = "https://raw.githubusercontent.com/chdrummer/shelfwise/main/app/static/icon.png"
-CORAL, RED, GREEN = 0xFF6B4A, 0xE5484D, 0x30A46C
+RED, GREEN = 0xE5484D, 0x30A46C  # red only when something fails
 FAILS = 2                 # tell about a collection when it fails this often in a row: one retry comes first
 PLEX_AWAY = 15 * 60       # a restart or an update of Plex isn't news
 UPDATE_EVERY = 6 * 3600
@@ -237,7 +237,7 @@ def _seasons(rows: list, st: dict, new: dict) -> list:
             when = f" until {back.strftime('%b')} {back.day}" if back else ""
             did = {"delete": "is out of Plex", "hide": "is off your Home screen"}.get(s.get("outside", "hide"))
             lines.append(f"**{name}** {did}{when}" if did else f"**{name}** is out of season{when}")
-    return [_embed("Seasonal collections", _list(lines), CORAL)] if lines else []
+    return [_embed("Seasonal collections", _list(lines), GREEN)] if lines else []
 
 
 def _summary(rows: list, st: dict, new: dict, on: bool) -> list:
@@ -269,7 +269,7 @@ def _summary(rows: list, st: dict, new: dict, on: bool) -> list:
         names = f": {_plain(', '.join(t['titles']))}" if 0 < t["plus"] == len(t["titles"]) <= 3 else ""
         lines.append(f"**{_plain(t['name'])}** {counts}{names}")
     built = sum(1 for r in rows if (r["last_run"] or 0) > since)
-    return [_embed(f"{_count(len(total), 'collection')} changed", _list(lines), CORAL,
+    return [_embed(f"{_count(len(total), 'collection')} changed", _list(lines), GREEN,
                    f"{_count(max(built, len(total)), 'collection')} built since the last summary")]
 
 
@@ -279,7 +279,7 @@ def _arr(titles: list) -> list:
         mine = list(dict.fromkeys(t for s, t in titles if s == service))
         if mine:
             out.append(_embed(f"Sent {_count(len(mine), 'movie' if service == 'radarr' else 'show')} to {service.title()}",
-                              _list([_plain(t) for t in mine]), CORAL))
+                              _list([_plain(t) for t in mine]), GREEN))
     return out
 
 
@@ -296,7 +296,7 @@ def _update(st: dict, new: dict) -> list:
         return []
     new["update"] = u["latest"] or "dev"
     title = f"{config.APP_NAME} {u['latest']} is out" if u["latest"] else f"There's a newer test build of {config.APP_NAME}"
-    return [_embed(title, f"[What's new]({u['url']})\nIn Unraid: Docker › Check for Updates", CORAL)]
+    return [_embed(title, f"[What's new]({u['url']})\nIn Unraid: Docker › Check for Updates", GREEN)]
 
 
 def look(plex_answers: bool = True):

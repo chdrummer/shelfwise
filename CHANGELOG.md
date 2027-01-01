@@ -7,6 +7,7 @@ Shelfwise uses version numbers like `0.2.1`: the middle number goes up for the b
 - **Universes.** A new starter pack with the Marvel Cinematic Universe, Star Wars, X-Men, DC, Middle-earth, the Wizarding World, Star Trek and more, each in release order. TV libraries get Marvel, Star Wars, Game of Thrones, Breaking Bad and The Walking Dead. The lists come from MDBList, so it needs a free MDBList key.
   <!-- app: link=#/packs label="See starter packs" icon=stack title="Universes" text="Marvel, Star Wars, DC, Middle-earth, the Wizarding World and more, each in one collection in release order." -->
 - **More MDBList links work.** You can now paste MDBList's own franchise pages, its official charts and lists it copies from other sites.
+- Discord messages are green now, and red only when something fails.
 - Fixed: long IMDb lists were cut off after 1,000 titles. Now up to 2,000 are read.
 
 ## 0.6.1 (2026-12-31)
