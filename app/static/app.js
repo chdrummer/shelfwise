@@ -189,7 +189,7 @@ function wireKeyTests(root = document) {
   });
 }
 
-// A few networks by name, then how many more: "BBC" is seven of them.
+// A few networks or studios by name, then how many more: "BBC" is seven of them.
 const netList = (v) => { const a = [].concat(v || []); return a.length > 3 ? `${a.slice(0, 2).join(", ")} and ${a.length - 2} more` : joinList(a); };
 
 function sourceLabel(s) {
@@ -199,7 +199,7 @@ function sourceLabel(s) {
     if (f.genres?.length) bits.push(f.genres.join(f.genre_mode === "all" ? " + " : " / "));
     if (f.decade) bits.push(`${f.decade}s`);
     if (f.year_min || f.year_max) bits.push(`${f.year_min || "…"}–${f.year_max || "…"}`);
-    if (f.studio) bits.push([].concat(f.studio).join(", "));
+    if (f.studio) bits.push(netList(f.studio));
     if (f.network) bits.push(netList(f.network));
     if (f.actor) bits.push(`with ${[].concat(f.actor).join(", ")}`);
     if (f.director) bits.push(`by ${[].concat(f.director).join(", ")}`);
@@ -216,7 +216,7 @@ function sourceLabel(s) {
   }
   if (s.type === "tmdb") {
     if (s.list === "discover") {
-      const bits = [(s.genres || []).join(s.genres_mode === "any" ? "/" : " + "), (s.keywords || []).slice(0, 3).join(", "), (s.companies || []).join(", "),
+      const bits = [(s.genres || []).join(s.genres_mode === "any" ? "/" : " + "), (s.keywords || []).slice(0, 3).join(", "), netList(s.companies),
         s.date_from || s.date_to ? `${String(s.date_from || "").slice(0, 4)}–${String(s.date_to || "").slice(0, 4)}` : "", s.min_rating ? `★ ${s.min_rating}+` : ""].filter(Boolean);
       if ((s.providers || []).length) {
         const names = s.provider_names || s.providers.map((x) => `service ${x}`);
@@ -920,7 +920,7 @@ const FILTERS = [
   { id: "decade", name: "Decade", keys: ["decade"], text: (f) => `${f.decade}s` },
   { id: "year", name: "Year", keys: ["year_min", "year_max"], text: (f) => (f.year_min && f.year_max ? (f.year_min === f.year_max ? `${f.year_min}` : `${f.year_min} to ${f.year_max}`) : f.year_min ? `${f.year_min} or later` : `${f.year_max} or earlier`) },
   { id: "min_rating", name: "Rating", keys: ["min_rating"], text: (f) => `${f.min_rating} or higher` },
-  { id: "studio", name: "Studio", keys: ["studio"], text: (f) => joinList(f.studio) },
+  { id: "studio", name: "Studio", keys: ["studio"], text: (f) => netList(f.studio) },
   { id: "network", name: "Network", keys: ["network"], text: (f) => netList(f.network) },
   { id: "watch", name: "Watched", keys: ["unwatched", "watched"], text: (f) => (f.unwatched ? "Unwatched only" : "Watched only") },
   { id: "added_within_days", name: "Added to Plex", keys: ["added_within_days"], text: (f) => `In the last ${f.added_within_days} days` },

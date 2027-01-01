@@ -21,6 +21,7 @@ Shelfwise is a web app, shipped as a Docker container, for making and managing P
 | `app/backend.py` | Backend base class and the saved library cache in `/config/cache/library` |
 | `app/plex_backend.py` | Plex: apply (add/remove/order), `plan_moves`, posters, collections |
 | `app/demo_backend.py` | Fake server for `DEMO=true` |
+| `app/studios.py` | Film studios: the names each goes by in Plex and its company numbers on TMDB (checked 2026-12-31 against seerr, Kometa community configs and a TMDB 5000 dataset) |
 | `app/demo_posters.py` | Made-up movie posters for demo mode and the GitHub screenshots. The adjective in a title picks the colors, the noun picks the scene. No real posters in the repo: they belong to the studios |
 | `app/media.py` | Item model, sorts (`sort_items`), filters |
 | `app/sources/` | `external.py` (TMDB, Trakt, MDBList with paging), `imdb.py`, `letterboxd.py`, `trakt_auth.py`, `mediux.py` |

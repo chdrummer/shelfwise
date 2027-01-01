@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 
-from . import networks
+from . import networks, studios
 from .backend import Backend
 
 log = logging.getLogger("shelfwise.packs")
@@ -146,15 +146,18 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
                       for name, names in found],
         })
 
-    studios = [s for s in opts["studios"] if s["count"] >= MIN_ITEMS][:12]
+    has_tmdb = backend.demo or bool(settings.get("tmdb_key"))
+    if is_movie:
+        made = [(t, studios.sources(t, has_tmdb)) for t in studios.pack(opts["studios"], MIN_ITEMS, 12)]
+    else:
+        made = [(s["name"], [{"type": "plex", "filters": {"studio": s["name"]}}])
+                for s in opts["studios"] if s["count"] >= MIN_ITEMS][:12]
     out.append({
         # older TV agents keep the network in the studio field
         "id": "studios", "title": "Studios" if is_movie or found else "Networks & studios",
         "description": "The companies that made the shows you have most of." if found else
                        "The studios that show up most in your library.",
-        "rules": [_rule(lib, s["name"], [{"type": "plex", "filters": {"studio": s["name"]}}],
-                        sort="release_desc")
-                  for s in studios],
+        "rules": [_rule(lib, name, src, sort="release_desc") for name, src in made],
     })
 
     ratings = [c for c in opts["content_ratings"] if c["count"] >= MIN_ITEMS]
@@ -166,7 +169,6 @@ def packs(backend: Backend, lib_key: str, settings: dict) -> list[dict]:
                   for c in ratings],
     })
 
-    has_tmdb = backend.demo or bool(settings.get("tmdb_key"))
     out.append({
         "id": "tmdb", "title": "What's hot (TMDB)",
         "description": "Trending, popular and all-time top rated, matched to what you own.",

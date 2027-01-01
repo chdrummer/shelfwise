@@ -401,6 +401,13 @@ class PlexBackend(Backend):
 
     def _search(self, lib_key: str, filters: dict) -> list[Item]:
         sec = self._section(lib_key)
+        if clean_filters(filters).get("studio"):
+            # Plex refuses names it doesn't have, and a studio can be listed here under several
+            want = {n.lower() for n in _as_list(clean_filters(filters)["studio"])}
+            have = list(dict.fromkeys(i.studio for i in self.all_items(lib_key) if i.studio and i.studio.lower() in want))
+            if not have:
+                return []
+            filters = {**filters, "studio": have}
         adv = plex_filters(filters)
         if not adv:
             return self.all_items(lib_key)

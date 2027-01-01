@@ -10,7 +10,7 @@ from typing import Optional
 
 import httpx
 
-from .. import config
+from .. import config, studios
 
 UA = {"User-Agent": f"{config.APP_NAME}/{config.VERSION}"}
 TIMEOUT = 20
@@ -164,6 +164,10 @@ def _lookup_ids(get, kind: str, names: list[str]) -> list[str]:
             continue
         if name.isdigit():
             ids.append(name)
+            continue
+        known = studios.company_ids(name) if kind == "company" else None
+        if known:
+            ids.extend(known)
             continue
         q = name.replace("-", " ") if kind == "keyword" else name
         ck = (kind, q.lower())
@@ -623,6 +627,7 @@ def test_service(service: str, key: str) -> str:
 
 _fetch_memo: dict = {}
 FETCH_TTL = 600          # list results are reused for 10 minutes
+STUDIO_TTL = 20 * 3600   # what a studio has made hardly changes, and is up to 100 requests
 FETCH_MEMO_MAX = 500
 
 
@@ -631,7 +636,8 @@ def fetch(source: dict, media: str, settings: dict) -> list[dict]:
     import json as _json
     key = _json.dumps([source, media], sort_keys=True, default=str)
     hit = _fetch_memo.get(key)
-    if hit and time.time() - hit[0] < FETCH_TTL:
+    studio = source.get("companies") and source.get("sort") == "votes" and not source.get("providers")
+    if hit and time.time() - hit[0] < (STUDIO_TTL if studio else FETCH_TTL):
         return [dict(r) for r in hit[1]]
     rows = _fetch(source, media, settings)
     if len(_fetch_memo) >= FETCH_MEMO_MAX:
@@ -677,7 +683,8 @@ def describe(source: dict) -> str:
             if source.get("keywords"):
                 bits.append("keywords: " + ", ".join(source["keywords"][:3]) + ("…" if len(source["keywords"]) > 3 else ""))
             if source.get("companies"):
-                bits.append(", ".join(source["companies"]))
+                co = source["companies"]
+                bits.append(", ".join(co[:2]) + (f" and {len(co) - 2} more" if len(co) > 2 else ""))
             if source.get("date_from") or source.get("date_to"):
                 bits.append(f"{str(source.get('date_from') or '')[:4]}–{str(source.get('date_to') or '')[:4]}")
             if source.get("providers"):

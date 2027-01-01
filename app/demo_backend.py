@@ -232,6 +232,9 @@ class DemoBackend(Backend):
         seed = repr(sorted(source.items()))
         rnd = random.Random(seed)
         lib = self._items.get(str(lib_key), [])
+        if source.get("companies"):  # a studio's own films
+            names = {c.lower() for c in source["companies"]}
+            lib = [i for i in lib if (i.studio or "").lower() in names]
         owned = rnd.sample(lib, min(len(lib), rnd.randint(14, 26)))
         out = [{"tmdb": i.tmdb, "imdb": i.imdb, "title": i.title, "year": i.year} for i in owned]
         for n in range(rnd.randint(3, 8)):

@@ -638,6 +638,10 @@ def upgrade_saved_rules() -> int:
     """One-time changes to collections made by older versions. Returns how many changed."""
     mark_built_before()
     replace_year_sorts()
+    from . import studios
+    n = studios.widen_saved()
+    if n:
+        log.info("%d studio collections now look for every name their studio goes by", n)
     if db.get_setting("rules_upgraded"):
         return 0
     n = 0
